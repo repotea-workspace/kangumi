@@ -7,9 +7,11 @@ from source_metadata import (
     LEGACY_SCHEMA_VERSION,
     SCHEMA_VERSION,
     build_metadata,
+    build_source_context,
     load_metadata,
     matches_ref,
     read_metadata,
+    resolve_source_identity,
     write_metadata,
 )
 from source_yaml import dumps as dump_source_yaml
@@ -138,6 +140,46 @@ class SourceMetadataV2Tests(unittest.TestCase):
         for value in (" main", "main ", "release[0-9]", "bad ref"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 matches_ref("branch", "main", branches=value)
+
+    def test_sha256_commits_are_accepted_and_invalid_lengths_rejected(self):
+        sha256 = "b" * 64
+        env = dict(ENV, GITHUB_SHA=sha256)
+        metadata = build_metadata(
+            env,
+            EVENT,
+            "executor",
+            None,
+            schema_version=SCHEMA_VERSION,
+            dispatched_at="2026-10-16T10:20:30Z",
+        )
+        self.assertEqual(metadata["source"]["sha"], sha256)
+        raw = dump_source_yaml(metadata)
+        self.assertEqual(load_metadata(raw, "source.yml"), metadata)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / "repository.txt").write_text("owner/project\n", encoding="utf-8")
+            (directory / "commit.txt").write_text(sha256 + "\n", encoding="utf-8")
+            (directory / "branch.txt").write_text("main\n", encoding="utf-8")
+            resolved_sha, ref_type, ref_name = resolve_source_identity(
+                directory, "owner/project", {}
+            )
+            self.assertEqual((resolved_sha, ref_type, ref_name), (sha256, "branch", "main"))
+
+        outputs, env_vars = build_source_context("owner/project", sha256, "branch", "main")
+        self.assertEqual(outputs["sha"], sha256)
+        self.assertEqual(outputs["short_sha"], sha256[:7])
+        self.assertEqual(env_vars["SOURCE_SHA"], sha256)
+
+        for bad_sha in ("b" * 39, "b" * 41, "b" * 63, "b" * 65, "g" * 64):
+            with self.subTest(bad_sha=bad_sha), self.assertRaises(ValueError):
+                build_metadata(
+                    dict(ENV, GITHUB_SHA=bad_sha),
+                    EVENT,
+                    "executor",
+                    None,
+                    schema_version=LEGACY_SCHEMA_VERSION,
+                )
 
 
 if __name__ == "__main__":

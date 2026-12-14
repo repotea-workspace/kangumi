@@ -15,7 +15,7 @@ SCHEMA_VERSION = 2
 LEGACY_SCHEMA_VERSION = 1
 LEGACY_FORMAT = "legacy"
 SOURCE_YAML_FORMAT = "source-yml"
-SHA = re.compile(r"^[0-9a-f]{40}$")
+SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 POLICY = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 SOURCE_KEYS = {
@@ -292,7 +292,7 @@ def write_outputs(path, values):
             stream.write(f"{key}<<{delimiter}\n{text}\n{delimiter}\n")
 
 
-SHORT_SHA = re.compile(r"^[0-9a-f]{7,39}$")
+SHORT_SHA = re.compile(r"^[0-9a-f]{7,63}$")
 IMAGE_NAME = re.compile(r"^[a-z0-9]+(?:[._/-][a-z0-9]+)*$")
 
 
@@ -319,12 +319,13 @@ def resolve_source_identity(directory, repository, env):
             raise ValueError("legacy source repository mismatch")
 
         sha = _legacy_scalar(directory / "commit.txt")
-        if SHORT_SHA.fullmatch(sha):
-            from github_api import GitHub
-            api = GitHub(env.get("SOURCE_READ_TOKEN", ""), env.get("GITHUB_API_URL", "https://api.github.com"))
-            sha = api.get(f"/repos/{repository}/commits/{sha}")["sha"]
-        elif not SHA.fullmatch(sha):
-            raise ValueError("invalid legacy source SHA")
+        if not SHA.fullmatch(sha):
+            if SHORT_SHA.fullmatch(sha):
+                from github_api import GitHub
+                api = GitHub(env.get("SOURCE_READ_TOKEN", ""), env.get("GITHUB_API_URL", "https://api.github.com"))
+                sha = api.get(f"/repos/{repository}/commits/{sha}")["sha"]
+            else:
+                raise ValueError("invalid legacy source SHA")
 
         refs = [
             (candidate_type, _legacy_scalar(path))
