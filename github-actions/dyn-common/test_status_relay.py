@@ -51,7 +51,9 @@ class RelayTests(unittest.TestCase):
                     origin=self.origin, event=self.event, server_url="https://github.com",
                     summary_url="https://github.com/Owner/Project/actions/runs/900", reconcile=lambda report: report())
         args.update(changes)
-        with patch("auto_report.download_artifact", return_value=self.fixture.archive):
+        with patch("auto_report.download_artifact", return_value=self.fixture.archive), \
+                patch("auto_report.datetime", wraps=fixtures.datetime) as clock:
+            clock.now.return_value = fixtures.NOW
             return source_report(**args)
 
     def test_enrolled_source_dispatches_exact_default_workflow_and_waits_without_pat_statuses(self):

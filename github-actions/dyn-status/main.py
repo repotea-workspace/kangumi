@@ -6,6 +6,8 @@ import os
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "dyn-common"))
 from github_api import GitHub
@@ -21,6 +23,37 @@ from status_relay import relay, source_report, SourceGitHub
 RECEIPT_WAIT_SECONDS = 120
 POLICY_WAIT_SECONDS = 3720
 RUN_DISCOVERY_SECONDS = 30
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def report_to_relay(env):
+    base = env["RELAY_URL"].rstrip("/")
+    url = urlsplit(base)
+    if url.scheme != "https" or not url.hostname or url.username or url.query or url.fragment:
+        raise ValueError("relay-url must be an HTTPS base URL")
+    if env["GITHUB_EVENT_NAME"] != "workflow_run":
+        raise ValueError("relay reporting requires workflow_run")
+    event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
+    repository = env["GITHUB_REPOSITORY"]
+    sha, = candidates(None, repository, event, "workflow_run")
+    run = event["workflow_run"]
+    payload = {"execution_repository": repository, "execution_sha": sha,
+               "run_id": str(run["id"]), "run_attempt": str(run["run_attempt"])}
+    endpoint = env["ACTIONS_ID_TOKEN_REQUEST_URL"]
+    audience = urlencode({"audience": env.get("RELAY_AUDIENCE") or "tsugeru-status"})
+    request = Request(endpoint + ("&" if "?" in endpoint else "?") + audience,
+                      headers={"Authorization": "Bearer " + env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
+    opener = build_opener(NoRedirect())
+    with opener.open(request, timeout=30) as response:
+        token = json.load(response)["value"]
+    report = Request(base + "/v1/report", data=json.dumps(payload).encode(),
+                     headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    with opener.open(report, timeout=60):
+        print(f'Reported {repository} run {run["id"]} attempt {run["run_attempt"]} to tsugeru')
 
 
 def reconcile(report, sleep=time.sleep, clock=time.monotonic):
@@ -53,6 +86,8 @@ def reconcile(report, sleep=time.sleep, clock=time.monotonic):
 def main():
     env = os.environ
     mode = env.get("STATUS_MODE", "report") or "report"
+    if mode == "report" and env.get("RELAY_URL"):
+        return report_to_relay(env)
     if mode == "source":
         if env["GITHUB_EVENT_NAME"] != "workflow_dispatch":
             raise ValueError("source mode requires workflow_dispatch")

@@ -1,6 +1,13 @@
 name: Report dynamic CI status
 description: Route trusted credentials and reconcile one dynamic execution.
 inputs:
+  relay-url:
+    description: HTTPS tsugeru base URL for workflow_run reporting; requires id-token write.
+    required: false
+  relay-audience:
+    description: Audience for the GitHub Actions OIDC token.
+    required: false
+    default: tsugeru-status
   mode:
     description: Route an execution, notify its source, or report inside the source repository.
     required: false
@@ -18,8 +25,8 @@ inputs:
     description: Credential group selected by route mode from trusted source owners.
     required: false
   execution-token:
-    description: Execution repository token with actions and contents read.
-    required: true
+    description: Execution repository token with actions and contents read, except in relay reporting mode.
+    required: false
   source-token:
     description: Source GITHUB_TOKEN in source mode; central token needs Actions write for enrolled callbacks, or statuses write for legacy reporting.
     required: false
@@ -42,6 +49,8 @@ runs:
     - id: run
       shell: bash
       env:
+        RELAY_URL: ${{ inputs.relay-url }}
+        RELAY_AUDIENCE: ${{ inputs.relay-audience }}
         STATUS_MODE: ${{ inputs.mode }}
         STATUS_CONFIG: ${{ inputs.config }}
         EXECUTION_REPOSITORY: ${{ inputs.execution-repository }}

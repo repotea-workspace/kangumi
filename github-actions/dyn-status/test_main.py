@@ -21,6 +21,44 @@ spec.loader.exec_module(main)
 
 
 class MainTests(unittest.TestCase):
+    def test_relay_uses_triggering_run_without_source_credentials(self):
+        repo = {"full_name": "executor/dynamic-actions"}
+        event = {"workflow_run": {"repository": repo, "head_repository": repo, "head_sha": EXEC_SHA,
+                                  "id": 123, "run_attempt": 2, "conclusion": "success"}}
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "event.json"
+            path.write_text(json.dumps(event))
+            env = {"GITHUB_EVENT_PATH": str(path), "GITHUB_EVENT_NAME": "workflow_run",
+                   "GITHUB_REPOSITORY": repo["full_name"], "GITHUB_RUN_ID": "999",
+                   "RELAY_URL": "https://relay.example/", "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "request",
+                   "ACTIONS_ID_TOKEN_REQUEST_URL": "https://issuer.example/token?api=1"}
+            for audience, expected in (("", "tsugeru-status"), ("test/a", "test%2Fa")):
+                env["RELAY_AUDIENCE"] = audience
+                with patch.dict(os.environ, env, clear=True), patch.object(main, "build_opener") as build, \
+                        patch.object(main, "GitHub") as client:
+                    send = build.return_value.open
+                    send.return_value.__enter__.return_value.read.return_value = b'{"value":"signed"}'
+                    main.main()
+                    first, second = send.call_args_list
+                    self.assertEqual(first.args[0].full_url, env["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=" + expected)
+                    self.assertEqual(first.args[0].headers["Authorization"], "Bearer request")
+                    report = second.args[0]
+                    self.assertEqual(report.full_url, "https://relay.example/v1/report")
+                    self.assertEqual(report.headers["Authorization"], "Bearer signed")
+                    self.assertEqual(json.loads(report.data), {"execution_repository": repo["full_name"],
+                                     "execution_sha": EXEC_SHA, "run_id": "123", "run_attempt": "2"})
+                    send.side_effect = OSError("unavailable")
+                    with self.assertRaises(OSError):
+                        main.main()
+                    client.assert_not_called()
+
+    def test_empty_url_uses_existing_report_path(self):
+        with patch.dict(os.environ, {"RELAY_URL": "", "STATUS_CONFIG": "trusted"}, clear=True), \
+                patch.object(main, "load_config", side_effect=ValueError("legacy")) as load:
+            with self.assertRaisesRegex(ValueError, "legacy"):
+                main.main()
+            load.assert_called_once_with("trusted")
+
     def test_route_mode_never_constructs_a_source_client(self):
         api = FakeAPI()
         metadata = build_metadata(ENV, {"repository": {"id": 10}}, "executor", "")
