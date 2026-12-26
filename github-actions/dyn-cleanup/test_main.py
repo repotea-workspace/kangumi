@@ -26,6 +26,7 @@ class FakeAPI(GitHub):
         self.repo = {"default_branch": "main", "permissions": {"push": True}}
         self.lists = {key: [] for key in ("tags", "branches", "releases", "pulls")}
         self.runs = {status: [] for status in main.ACTIVE}
+        self.run_counts = {}
         self.dates = {}
         self.sources = {}
         self.deleted = []
@@ -64,7 +65,8 @@ class FakeAPI(GitHub):
         start = (params.get("page", 1) - 1) * 100
         if key == "actions/runs":
             runs = self.runs[params["status"]]
-            return {"total_count": len(runs), "workflow_runs": runs[start:start + 100]}
+            count = self.run_counts.get(params["status"], len(runs))
+            return {"total_count": count, "workflow_runs": runs[start:start + 100]}
         if key == "releases" and not start:
             self.release_reads += 1
             if self.release_reads == 2 and self.new_release:
@@ -119,6 +121,23 @@ class CleanupTests(unittest.TestCase):
         self.api.add("v1.2.3-other", project="app")
         self.cleanup()
         self.assertEqual(self.api.deleted, [])
+
+    def test_inflated_run_count_stops_on_short_page(self):
+        self.api.runs["in_progress"] = [{"head_branch": "topic", "head_sha": "abc"}]
+        for count in (109, 1001):
+            with self.subTest(count=count), patch.object(self.api, "get", wraps=self.api.get) as get:
+                self.api.run_counts["in_progress"] = count
+                self.assertEqual(main.active_runs(self.api, ROOT), ({"topic"}, {"abc"}))
+                self.assertEqual(get.call_count, len(main.ACTIVE))
+
+    def test_full_tenth_run_page_prevents_deletion(self):
+        self.api.add("stale")
+        for count in (1000, 1001):
+            with self.subTest(count=count):
+                self.api.runs["queued"] = [{"head_branch": "other", "head_sha": "abc"}] * count
+                with self.assertRaisesRegex(RuntimeError, "Cannot safely enumerate all active runs"):
+                    self.cleanup()
+                self.assertEqual(self.api.deleted, [])
 
     def test_runs_by_name_or_sha_on_later_pages(self):
         for index, status in enumerate(main.ACTIVE):

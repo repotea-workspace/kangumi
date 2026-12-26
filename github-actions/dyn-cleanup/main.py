@@ -22,18 +22,16 @@ ACTIVE = ("in_progress", "queued", "waiting")
 def active_runs(api, root):
     names, shas = set(), set()
     for status in ACTIVE:
-        runs = api.get(root + "/actions/runs", status=status, per_page=100)
-        if runs["total_count"] > 1000:
+        for page in range(1, 11):
+            items = api.get(root + "/actions/runs", status=status,
+                            per_page=100, page=page)["workflow_runs"]
+            for run in items:
+                names.add(run["head_branch"])
+                shas.add(run["head_sha"])
+            if len(items) < 100:
+                break
+        else:
             raise RuntimeError("Cannot safely enumerate all active runs")
-        items = runs["workflow_runs"]
-        for page in range(2, (runs["total_count"] + 99) // 100 + 1):
-            items.extend(api.get(root + "/actions/runs", status=status,
-                                 per_page=100, page=page)["workflow_runs"])
-        if len(items) != runs["total_count"]:
-            raise RuntimeError("Incomplete active run inventory")
-        for run in items:
-            names.add(run["head_branch"])
-            shas.add(run["head_sha"])
     return names, shas
 
 
