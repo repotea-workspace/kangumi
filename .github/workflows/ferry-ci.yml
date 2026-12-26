@@ -1,0 +1,32 @@
+name: Ferry CI
+on:
+  pull_request:
+    paths:
+      - services/ferry/**
+      - github-actions/ferry/**
+      - .github/workflows/ferry-*.yml
+  push:
+    branches: [main]
+    paths:
+      - services/ferry/**
+      - github-actions/ferry/**
+      - .github/workflows/ferry-*.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/ferry
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: services/ferry/go.mod
+          cache-dependency-path: services/ferry/go.sum
+      - run: go test -race ./...
+      - run: go vet ./...
+      - run: go test -count=1 -run '^TestPublicTree$' .
