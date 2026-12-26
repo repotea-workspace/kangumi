@@ -1,0 +1,109 @@
+name: Ferry OCI relay
+description: Transfer missing OCI blobs and publish selected manifests
+inputs:
+  version:
+    description: 'Release tag (e.g. ferry-v0.2.0) or latest; defaults to the ferry-v* action ref, otherwise latest'
+    required: false
+  source:
+    description: Source image reference
+    required: true
+  platform:
+    description: Select one os/arch from the source index
+    required: false
+  skip-attestations:
+    description: Omit attestation descriptors from indexes
+    required: false
+    default: 'true'
+  source-username:
+    description: Source registry user
+    required: false
+  source-password:
+    description: Source registry password
+    required: false
+  target-repo:
+    description: Repository path without registry
+    required: true
+  target-tags:
+    description: Comma-separated destination tags
+    required: true
+  relay-url:
+    description: Relay base URL
+    required: true
+  relay-token:
+    description: Bearer credential
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+        SOURCE: ${{ inputs.source }}
+        PLATFORM: ${{ inputs.platform }}
+        SKIP_ATTESTATIONS: ${{ inputs.skip-attestations }}
+        FERRY_SOURCE_USERNAME: ${{ inputs.source-username }}
+        FERRY_SOURCE_PASSWORD: ${{ inputs.source-password }}
+        TARGET_REPO: ${{ inputs.target-repo }}
+        TARGET_TAGS: ${{ inputs.target-tags }}
+        FERRY_RELAY_URL: ${{ inputs.relay-url }}
+        FERRY_AUTH_TOKEN: ${{ inputs.relay-token }}
+      run: |
+        set -euo pipefail
+        REPO=repotea-workspace/kangumi
+        ACTION_REF=${GITHUB_ACTION_REF:-${ACTION_REF:-}}
+        if [[ -z "$VERSION" && "$ACTION_REF" == ferry-v* ]]; then
+          VERSION="$ACTION_REF"
+        fi
+        if [[ "${VERSION:-latest}" == latest ]]; then
+          page=1
+          VERSION=$(
+            while true; do
+              releases=$(curl -fsSL --retry 3 "https://api.github.com/repos/$REPO/releases?per_page=100&page=$page") || exit 1
+              jq -c '.[] | select(.draft == false and .prerelease == false and (.tag_name | startswith("ferry-v"))) | {tag_name, published_at}' <<< "$releases" || exit 1
+              count=$(jq length <<< "$releases") || exit 1
+              [[ $count == 100 ]] || break
+              page=$((page + 1))
+            done | jq -sr 'max_by(.published_at).tag_name // empty'
+          )
+          if [[ -z "$VERSION" ]]; then
+            echo 'No stable Ferry release found' >&2
+            exit 1
+          fi
+        fi
+        BASE="https://github.com/${REPO}/releases/download/${VERSION}"
+
+        EXT=''
+        case "${RUNNER_OS:-}" in
+          Linux) OS=linux ;;
+          macOS) OS=darwin ;;
+          Windows) OS=windows; EXT=.exe ;;
+          *) echo "Unsupported runner OS: ${RUNNER_OS:-unset}" >&2; exit 1 ;;
+        esac
+        case "${RUNNER_ARCH:-}" in
+          X64) ARCH=amd64 ;;
+          ARM64) ARCH=arm64 ;;
+          *) echo "Unsupported runner architecture: ${RUNNER_ARCH:-unset}" >&2; exit 1 ;;
+        esac
+
+        ASSET="ferry-${OS}-${ARCH}${EXT}"
+        DIR=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ferry-XXXXXXXX")
+        trap 'rm -rf "$DIR"' EXIT
+        BIN="$DIR/$ASSET"
+        for file in "$ASSET" SHA256SUMS; do
+          curl -fsSL --retry 3 --retry-delay 2 "$BASE/$file" -o "$DIR/$file"
+        done
+
+        expected=$(awk -v asset="$ASSET" '$2 == asset {print $1}' "$DIR/SHA256SUMS")
+        if command -v sha256sum >/dev/null; then
+          actual=$(sha256sum < "$BIN")
+        else
+          actual=$(shasum -a 256 < "$BIN")
+        fi
+        if [[ ! "$expected" =~ ^[[:xdigit:]]{64}$ || "${actual%% *}" != "$expected" ]]; then
+          echo "SHA256 verification failed for $ASSET" >&2
+          exit 1
+        fi
+        chmod +x "$BIN"
+        "$BIN" sync --source "$SOURCE" --target-repo "$TARGET_REPO" --target-tags "$TARGET_TAGS" \
+          --platform="$PLATFORM" --skip-attestations="$SKIP_ATTESTATIONS"

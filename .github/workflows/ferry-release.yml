@@ -1,0 +1,70 @@
+name: Ferry release
+on:
+  push:
+    tags: ['ferry-v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing Ferry tag (e.g. ferry-v0.2.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      IMAGE: ghcr.io/repotea-workspace/kangumi/ferry
+    steps:
+      - name: Validate Ferry tag
+        run: |
+          [[ $TAG =~ ^ferry-v[0-9][a-zA-Z0-9_.-]*$ ]]
+          echo "VERSION=${TAG#ferry-}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: services/ferry/go.mod
+          cache-dependency-path: services/ferry/go.sum
+      - name: Check public tree and build executables
+        working-directory: services/ferry
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go test -count=1 -run '^TestPublicTree$' .
+          mkdir dist
+          for os in linux darwin windows; do
+            ext=''
+            if [[ $os == windows ]]; then ext=.exe; fi
+            for arch in amd64 arm64; do
+              GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o "dist/ferry-$os-$arch$ext" ./cmd/ferry
+            done
+          done
+          (cd dist && sha256sum ferry-* > SHA256SUMS)
+          echo "COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c
+      - uses: docker/login-action@abd2ef45e78c5afb21d64d4ca52ee8550d9572c7
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
+        with:
+          context: services/ferry
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ env.VERSION }}
+          tags: |
+            ${{ env.IMAGE }}:sha-${{ env.COMMIT }}
+            ${{ env.IMAGE }}:${{ env.VERSION }}
+      - name: Publish binaries
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes --latest=false services/ferry/dist/*
