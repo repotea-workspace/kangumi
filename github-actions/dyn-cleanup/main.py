@@ -39,8 +39,10 @@ def active_runs(api, root):
 
 def protections(api, root, kind=None):
     repo = api.get(root)
-    if not repo["default_branch"] or repo.get("permissions", {}).get("push") is not True:
-        raise RuntimeError("Need default branch and push access to see draft releases")
+    if not repo.get("default_branch"):
+        raise RuntimeError("Need default branch for cleanup")
+    if os.environ.get("GITHUB_ACTIONS") != "true" and repo.get("permissions", {}).get("push") is not True:
+        raise RuntimeError("Need push access to see draft releases")
     branches = {repo["default_branch"]}
     if kind != "tags":
         for pull in api.pages(root + "/pulls", state="open"):

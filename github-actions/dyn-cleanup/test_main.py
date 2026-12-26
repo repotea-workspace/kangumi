@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from urllib.parse import unquote
 
 spec = importlib.util.spec_from_file_location("dyn_cleanup", Path(__file__).with_name("main.py"))
@@ -142,6 +143,27 @@ class CleanupTests(unittest.TestCase):
         self.assertIn("| Branches | 5 | 0 | 1 |", self.cleanup())
         self.assertCountEqual(self.api.deleted, ["heads/old/topic%231", "tags/v1.2.3-app"])
 
+    @patch.dict("os.environ", GITHUB_ACTIONS="true")
+    def test_actions_token_without_push_metadata(self):
+        self.api.lists["releases"].append({"tag_name": "draft", "draft": True})
+        for metadata in ({"permissions": {"push": False}}, {"permissions": {}}, {}):
+            with self.subTest(metadata=metadata):
+                self.api.repo = {"default_branch": "main", **metadata}
+                self.assertIn("Protected release tags: 1", self.cleanup("true"))
+
+    @patch.dict("os.environ", GITHUB_ACTIONS="true")
+    def test_actions_requires_default_branch_and_complete_releases(self):
+        self.api.add("stale")
+        self.api.repo = {}
+        with self.assertRaisesRegex(RuntimeError, "default branch"):
+            self.cleanup()
+        self.api.repo["default_branch"] = "main"
+        self.api.lists["releases"] = [{"tag_name": "draft"}] * 10000
+        with self.assertRaisesRegex(RuntimeError, "pagination limit"):
+            self.cleanup()
+        self.assertEqual(self.api.deleted, [])
+
+    @patch.dict("os.environ", GITHUB_ACTIONS="false")
     def test_fail_closed(self):
         self.api.add("stale")
         with self.assertRaises(ValueError):
