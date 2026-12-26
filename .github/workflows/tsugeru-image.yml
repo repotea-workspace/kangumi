@@ -1,0 +1,62 @@
+name: Tsugeru image
+on:
+  pull_request:
+    paths:
+      - services/tsugeru/**
+      - .github/workflows/tsugeru-image.yml
+      - github-actions/dyn-status/**
+  push:
+    branches: [main]
+    tags: ['**']
+    paths:
+      - services/tsugeru/**
+      - .github/workflows/tsugeru-image.yml
+      - github-actions/dyn-status/**
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/tsugeru
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: cargo fmt --check
+      - run: cargo clippy --locked -- -D warnings
+      - run: cargo test --locked
+
+  publish:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/repotea-workspace/kangumi/tsugeru
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c
+      - uses: docker/login-action@abd2ef45e78c5afb21d64d4ca52ee8550d9572c7
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Select image tag
+        run: |
+          tag=latest
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            tag=$(printf '%s' "$GITHUB_REF_NAME" | sed -E 's/[^a-zA-Z0-9_.-]/-/g; s/^[.-]/_/')
+          fi
+          echo "TAG=${tag:0:128}" >> "$GITHUB_ENV"
+      - uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
+        with:
+          context: services/tsugeru
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:sha-${{ github.sha }}
+            ${{ env.IMAGE }}:${{ env.TAG }}
