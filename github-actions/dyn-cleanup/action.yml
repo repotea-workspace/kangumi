@@ -1,0 +1,33 @@
+name: Clean up dynamic CI refs
+description: Audit or remove stale branches and forwarded tags from a scheduled workflow.
+inputs:
+  token:
+    description: Requires draft release visibility (push access), Actions and pull requests read, and contents write for deletion.
+    required: true
+  repository:
+    description: Dynamic execution repository (owner/name).
+    default: ${{ github.repository }}
+  dry-run:
+    description: Only the literal false enables deletion.
+    default: 'true'
+  keep-tags-per-repo:
+    description: Minimum number of newest forwarded tags to retain per source repository.
+    default: '10'
+  max-tag-age-days:
+    description: Keep tags whose forwarding commit is at most this many days old.
+    default: '90'
+  max-branch-age-days:
+    description: Keep branches whose tip is at most this many days old.
+    default: '60'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CLEANUP_TOKEN: ${{ inputs.token }}
+        CLEANUP_REPOSITORY: ${{ inputs.repository }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        KEEP_TAGS_PER_REPO: ${{ inputs.keep-tags-per-repo }}
+        MAX_TAG_AGE_DAYS: ${{ inputs.max-tag-age-days }}
+        MAX_BRANCH_AGE_DAYS: ${{ inputs.max-branch-age-days }}
+      run: python3 "$GITHUB_ACTION_PATH/main.py"
