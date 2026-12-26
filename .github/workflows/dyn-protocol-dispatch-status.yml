@@ -9,6 +9,7 @@ jobs:
   finalize:
     if: github.event.workflow_run.conclusion != 'success'
     runs-on: ubuntu-slim
+    timeout-minutes: 15
     permissions:
       contents: read
       statuses: write
