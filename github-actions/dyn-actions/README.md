@@ -60,13 +60,12 @@ workflow permits pending/cancellation/rerun checks without running product build
 
 ## GitHub Actions status identity
 
-Status icons follow the authenticated status creator; the statuses API has no
-icon override. To retain the GitHub Actions icon through completion and reruns,
-add an installed source to the receiver config's `source_reporting` repository
-list. Non-enrolled repositories keep the existing central reporter during rollout.
+By default, the central receiver publishes final statuses. Source repositories
+do not need a separate status callback workflow. Status icons follow the
+authenticated status creator; the statuses API has no icon override.
 
-Enrolled receivers dispatch the source default branch's
-`.github/workflows/dynamic-dispatch-status.yml`, passing only the execution
+For repositories already listed in `source_reporting`, the receiver dispatches
+the existing callback on the source default branch, passing only the execution
 repository/SHA and optional triggering run ID/attempt/status. The source job calls
 `dyn-status` with `mode: source`, a trusted `execution-repository`, and its own
 `github.token` as `source-token`. It recomputes results from the existing source
@@ -86,8 +85,7 @@ The receiver waits for that run and its `Report dynamic CI status` job to succee
 missing/failed/skipped callbacks fail visibly. Callback timeout is 65 minutes,
 receiver acknowledgment timeout 70 minutes, and receiver job timeout 75 minutes.
 This adds a source workflow run per processed notification and keeps the receiver
-runner allocated while waiting. Same-execution reporting is serialized. Install
-and validate the source handler on its default branch before enrolling it.
+runner allocated while waiting. Same-execution reporting is serialized.
 Historical statuses change creator only when successfully reconciled again;
 expired source artifacts still cannot be reconstructed.
 
