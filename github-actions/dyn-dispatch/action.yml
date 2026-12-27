@@ -1,6 +1,10 @@
 name: Finalize failed dynamic dispatch
 description: Close a source-owned pending dispatch when its Trigger terminates unsuccessfully.
 inputs:
+  owner:
+    description: Execution repository owner matching dyn-actions.
+    required: false
+    default: '0xfe10'
   token:
     description: The source repository GITHUB_TOKEN with statuses write permission.
     required: true
@@ -20,6 +24,7 @@ runs:
   steps:
     - shell: bash
       env:
+        EXECUTION_OWNER: ${{ inputs.owner }}
         SOURCE_STATUS_TOKEN: ${{ inputs.token }}
         CHECKS: ${{ inputs.checks }}
         STATUS_POLICY: ${{ inputs.status-policy }}

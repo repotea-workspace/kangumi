@@ -186,7 +186,8 @@ class AutoReporterTests(unittest.TestCase):
         self.assertEqual(workflow["context"], "dynamic / Checks")
         self.assertTrue(workflow["url"].endswith("/actions/runs/500"))
         self.assertEqual(len(self.source.posts), 1)
-        self.assertIn("Source run 100, attempt 1", self.source.posts[0][1]["description"])
+        self.assertEqual(self.source.posts[0][1]["description"],
+                         "Passed on executor/dynamic-actions · feature/test (#100.1)")
 
     def test_each_started_workflow_gets_its_own_status(self):
         second_path = ".github/workflows/deploy.yaml"

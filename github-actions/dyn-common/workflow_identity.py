@@ -91,14 +91,19 @@ def _path_context(label, path, digest_length=12):
     return prefix[:MAX_CONTEXT_LENGTH - len(suffix)] + suffix
 
 
-def workflow_contexts(workflows):
+def workflow_contexts(workflows, repository=None):
     """Map exact workflow paths to stable, collision-free status contexts."""
     names = {}
     for path, raw in workflows.items():
         filename = PurePosixPath(path).name
-        names[path] = declared_workflow_name(raw) or filename
+        name = declared_workflow_name(raw)
+        if name and repository:
+            prefix = f'[{repository.rsplit("/", 1)[-1]}] '
+            if name[:len(prefix)].casefold() == prefix.casefold():
+                name = name[len(prefix):]
+        names[path] = name or filename
 
-    name_counts = {}
+    name_counts = {"dispatch": 1}
     for name in names.values():
         key = name.casefold()
         name_counts[key] = name_counts.get(key, 0) + 1

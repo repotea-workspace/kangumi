@@ -10,13 +10,20 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from dispatch import finish_dispatch, prepare_dispatch
+from dispatch import dispatch_description, finish_dispatch, generation, prepare_dispatch
 from receiver import group_owners, report_group
 from source_metadata import checkout_ref, build_metadata
 from test_protocol import BOT, ENV, FakeAPI, EXEC_SHA, POLICY
 
 
 class AutomaticForwardingTests(unittest.TestCase):
+    def test_long_dispatch_preserves_generation(self):
+        source = {"ref_name": "茶" * 200, "run_id": 100, "run_attempt": 2}
+        text = dispatch_description(source, "executor/dynamic-actions", "success")
+        self.assertEqual(len(text), 140)
+        self.assertTrue(text.endswith(" → executor/dynamic-actions (#100.2)"))
+        self.assertEqual(generation(text), (100, 2))
+
     def test_default_injects_receipt_without_source_status_token(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -67,12 +74,13 @@ class AutomaticForwardingTests(unittest.TestCase):
                              "executor", "", directory, sentinel)
             bodies = [body for _, body in api.posts]
             self.assertEqual([body["context"] for body in bodies], [
-                "project/dynamic-dispatch", "dynamic / Checks",
+                "dynamic / dispatch", "dynamic / Checks",
             ])
             self.assertEqual(bodies[0]["state"], "pending")
+            self.assertEqual(bodies[0]["description"], "Forwarding feature/test → executor/dynamic-actions (#100.2)")
             self.assertEqual(bodies[1]["state"], "pending")
             self.assertEqual(
-                bodies[1]["description"], "Source run 100, attempt 2: queued or running"
+                bodies[1]["description"], "Running on executor/dynamic-actions · feature/test (#100.2)"
             )
             self.assertEqual((directory / "workflows/dyn-receipt.yml").read_text(), "receipt")
 
@@ -112,7 +120,9 @@ class AutomaticForwardingTests(unittest.TestCase):
                 api, env, {"repository": {"id": 10}}, "executor", "", directory, sentinel
             )
             finish_dispatch(api, env, metadata, "f" * 40)
-            self.assertEqual(api.posts[-1][1]["context"], "project/dynamic-dispatch")
+            self.assertEqual(api.posts[-1][1]["context"], "dynamic / dispatch")
+            self.assertEqual(api.posts[-1][1]["description"],
+                             "Forwarded feature/test → executor/dynamic-actions@fffffff (#100.2)")
             self.assertEqual(api.posts[-1][1]["state"], "success")
             self.assertTrue(api.posts[-1][1]["target_url"].endswith("/commit/" + "f" * 40))
             self.assertFalse(any(
@@ -142,10 +152,11 @@ class AutomaticForwardingTests(unittest.TestCase):
             errors = [body for _, body in api.posts if body["state"] == "error"]
             self.assertEqual(
                 [body["context"] for body in errors],
-                ["project/dynamic-dispatch", "dynamic / Checks"],
+                ["dynamic / dispatch", "dynamic / Checks"],
             )
+            self.assertEqual(errors[0]["description"], "Forward failed for feature/test → executor/dynamic-actions (#100.2)")
             self.assertEqual(errors[1]["description"],
-                             "Source run 100, attempt 2: forwarding failed")
+                             "Failed (forwarding failed) on executor/dynamic-actions · feature/test (#100.2)")
 
     def test_finish_emits_source_owned_receipt_without_status_permission(self):
         with tempfile.TemporaryDirectory() as temporary:

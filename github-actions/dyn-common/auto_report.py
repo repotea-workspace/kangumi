@@ -10,6 +10,7 @@ from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from zipfile import BadZipFile, ZipFile
 
+from dispatch import automatic_description, generation
 from github_api import GitHubError, is_source_bot, latest_status, post_status
 from source_metadata import SHA, read_remote_metadata
 from status_report import RECEIPT_PATH, execution_ref
@@ -20,7 +21,6 @@ ARTIFACT_LIMIT = 2 * 1024 * 1024
 RECEIPT_LIMIT = 256 * 1024
 WORKFLOW_PATH = re.compile(r"^\.github/workflows/([^/\\\r\n]+\.ya?ml)$")
 MANIFEST_DIGEST = re.compile(r"^[0-9a-f]{64}$")
-GENERATION = re.compile(r"^Source run (\d+), attempt (\d+):")
 
 
 class Superseded(RuntimeError):
@@ -157,21 +157,6 @@ def workflow_context(path):
     if not match or path == RECEIPT_PATH:
         raise ValueError("invalid workflow path")
     return workflow_contexts({path: b""})[path]
-
-
-def _status_description(source, state, conclusion):
-    if state == "pending":
-        result = "queued or running"
-    elif state == "success":
-        result = "passed"
-    else:
-        result = "failed (" + (conclusion or "unknown") + ")"
-    return f'Source run {source["run_id"]}, attempt {source["run_attempt"]}: {result}'
-
-
-def _generation(value):
-    match = GENERATION.match(value or "")
-    return tuple(map(int, match.groups())) if match else None
 
 
 def _timestamp(value):
@@ -367,11 +352,11 @@ class AutoStatusReporter:
         previous = latest_status(
             self.source_api, source["repository"], source["sha"], context
         )
-        previous_generation = _generation((previous or {}).get("description"))
+        previous_generation = generation((previous or {}).get("description"))
         if previous_generation is not None and previous_generation > current_generation:
             raise Superseded("a newer source generation already owns this status")
         conclusion = run.get("conclusion")
-        description = _status_description(source, state, conclusion)
+        description = automatic_description(source, self.execution_repository, state, conclusion)
         url = f'{self.server_url}/{self.execution_repository}/actions/runs/{run["id"]}'
         body = {"state": state, "description": description, "target_url": url}
         posted = (
@@ -427,7 +412,7 @@ class AutoStatusReporter:
         receipt = read_receipt(archive)
         manifest = validate_receipt(receipt, metadata, execution_sha)
         workflows = self._verify_workflow_manifest(manifest, execution_sha)
-        contexts = workflow_contexts(workflows)
+        contexts = workflow_contexts(workflows, source["repository"])
         selected = self._latest_execution_runs(metadata, manifest, execution_sha)
 
         results = []

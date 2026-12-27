@@ -42,14 +42,14 @@ pub struct Status {
 impl Status {
     pub fn new(source: &Source, run: &Run, context: String) -> Self {
         let (state, result) = if run.status != "completed" {
-            ("pending", "queued or running".to_owned())
+            ("pending", "Running".to_owned())
         } else if run.conclusion.as_deref() == Some("success") {
-            ("success", "passed".to_owned())
+            ("success", "Passed".to_owned())
         } else {
             (
                 "failure",
                 format!(
-                    "failed ({})",
+                    "Failed ({})",
                     run.conclusion
                         .as_deref()
                         .filter(|s| !s.is_empty())
@@ -57,13 +57,20 @@ impl Status {
                 ),
             )
         };
+        let text = format!(
+            "{result} on {} · {}",
+            run.repository.full_name, source.ref_name
+        );
+        let generation = format!(" (#{}.{})", source.run_id, source.run_attempt);
         Self {
             context,
             state: state.into(),
-            description: Some(format!(
-                "Source run {}, attempt {}: {result}",
-                source.run_id, source.run_attempt
-            )),
+            description: Some(
+                text.chars()
+                    .take(140 - generation.len())
+                    .collect::<String>()
+                    + &generation,
+            ),
             target_url: Some(format!(
                 "https://github.com/{}/actions/runs/{}",
                 run.repository.full_name, run.id
@@ -72,12 +79,20 @@ impl Status {
     }
 
     pub fn generation(&self) -> Option<(u64, u64)> {
-        let (id, attempt) = self
-            .description
-            .as_ref()?
-            .strip_prefix("Source run ")?
-            .split_once(", attempt ")?;
-        Some((id.parse().ok()?, attempt.split_once(':')?.0.parse().ok()?))
+        let text = self.description.as_ref()?;
+        let (id, attempt) = if let Some(legacy) = text
+            .strip_prefix("Source run ")
+            .or_else(|| text.strip_prefix("Dynamic dispatch: source run "))
+        {
+            let (id, attempt) = legacy.split_once(", attempt ")?;
+            (id, attempt.split(':').next()?)
+        } else {
+            text.strip_suffix(')')?
+                .rsplit_once("(#")?
+                .1
+                .split_once('.')?
+        };
+        Some((id.parse().ok()?, attempt.parse().ok()?))
     }
 }
 
@@ -97,15 +112,25 @@ fn suffix(prefix: &str, tail: &str) -> String {
     prefix.chars().take(100 - tail.len()).collect::<String>() + tail
 }
 
-pub fn contexts(names: BTreeMap<String, String>) -> BTreeMap<String, String> {
+pub fn contexts(mut names: BTreeMap<String, String>, repository: &str) -> BTreeMap<String, String> {
+    let prefix = format!("[{repository}] ");
+    for name in names.values_mut() {
+        if name
+            .get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(&prefix))
+        {
+            name.drain(..prefix.len());
+        }
+    }
     let mut labels = BTreeMap::new();
     for (path, name) in &names {
         let mut label = format!("dynamic / {name}");
-        if names
-            .values()
-            .filter(|other| other.to_lowercase() == name.to_lowercase())
-            .count()
-            > 1
+        if name.eq_ignore_ascii_case("dispatch")
+            || names
+                .values()
+                .filter(|other| other.to_lowercase() == name.to_lowercase())
+                .count()
+                > 1
         {
             label.push_str(&format!(" ({})", path.rsplit('/').next().unwrap()));
         }

@@ -2,6 +2,7 @@
 
 import re
 
+from dispatch import DISPATCH_CONTEXT
 from source_metadata import POLICY, REPOSITORY
 from source_yaml import loads as load_checks_yaml
 
@@ -46,8 +47,9 @@ def load_policy(config, source_key, execution_repository):
     if type(source["repository_id"]) is not int or source["repository_id"] <= 0:
         raise ValueError("trusted source repository ID is required")
     expected_dispatch = source["repository"].split("/", 1)[1] + "/dynamic-dispatch"
-    if source.get("dispatch_context") != expected_dispatch:
+    if source.get("dispatch_context") not in (DISPATCH_CONTEXT, expected_dispatch):
         raise ValueError("dispatch context does not match the source protocol")
+    source["dispatch_context"] = DISPATCH_CONTEXT
     context = source.get("status_context", "")
     if context != source["repository"].split("/", 1)[1] + "/dynamic-checks":
         raise ValueError("invalid trusted result context")
