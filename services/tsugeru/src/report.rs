@@ -1,3 +1,4 @@
+use crate::auth::{Scope, TokenCache};
 use crate::status::{Run, Source, Status, contexts, workflow_name};
 use axum::{
     Json,
@@ -30,7 +31,7 @@ pub struct Relay {
     pub key: EncodingKey,
     pub execution_token: Option<String>,
     pub keys: Mutex<Option<(Instant, JwkSet)>>,
-    pub tokens: Mutex<HashMap<String, (String, u64)>>,
+    pub tokens: Mutex<TokenCache>,
 }
 
 #[derive(Deserialize)]
@@ -97,15 +98,11 @@ impl Relay {
             .await
             .map_err(upstream)
     }
-    fn read(&self, url: &str) -> RequestBuilder {
-        let request = self.client.get(url);
-        match &self.execution_token {
-            Some(token) => request.bearer_auth(token),
-            None => request,
-        }
+    fn read(&self, url: &str, token: &str) -> RequestBuilder {
+        self.client.get(url).bearer_auth(token)
     }
-    async fn raw(&self, url: &str) -> Result<String> {
-        self.read(url)
+    async fn raw(&self, url: &str, token: &str) -> Result<String> {
+        self.read(url, token)
             .header("Accept", "application/vnd.github.raw+json")
             .send()
             .await
@@ -116,9 +113,12 @@ impl Relay {
             .await
             .map_err(upstream)
     }
-    async fn context(&self, base: &str, sha: &str, path: &str) -> Result<String> {
+    async fn context(&self, base: &str, sha: &str, path: &str, token: &str) -> Result<String> {
         let files: Vec<File> = self
-            .json(self.read(&format!("{base}/contents/.github/workflows?ref={sha}")))
+            .json(self.read(
+                &format!("{base}/contents/.github/workflows?ref={sha}"),
+                token,
+            ))
             .await?;
         let mut names = BTreeMap::new();
         for file in files {
@@ -136,14 +136,14 @@ impl Relay {
                 .map_err(|_| StatusCode::BAD_GATEWAY)?
                 .extend(["contents", ".github", "workflows", name]);
             url.query_pairs_mut().append_pair("ref", sha);
-            let raw = self.raw(url.as_str()).await?;
+            let raw = self.raw(url.as_str(), token).await?;
             names.insert(file.path.clone(), workflow_name(&file.path, &raw));
         }
         contexts(names).remove(path).ok_or(StatusCode::FORBIDDEN)
     }
     async fn publish(&self, source: &Source, status: Status) -> Result<()> {
         let repo = &source.repository;
-        let token = self.token(repo).await?;
+        let token = self.token(repo, Scope::StatusWrite).await?;
         let base = format!("{}/repos/{repo}", self.api);
         for page in 1.. {
             let previous: Vec<Status> = self
@@ -215,7 +215,8 @@ pub async fn handle(
     }
     let base = format!("{}/repos/{repo}", relay.api);
     let runs = format!("{base}/actions/runs/{id}");
-    let run: Run = relay.json(relay.read(&runs)).await?;
+    let token = relay.token(repo, Scope::ExecutionRead).await?;
+    let run: Run = relay.json(relay.read(&runs, &token)).await?;
     if run.id != id
         || run.run_attempt != attempt
         || run.head_sha != *sha
@@ -230,13 +231,19 @@ pub async fn handle(
     }
     let config: Config = yaml_serde::from_str(
         &relay
-            .raw(&format!("{base}/contents/.github/dynamic-status.yml"))
+            .raw(
+                &format!("{base}/contents/.github/dynamic-status.yml"),
+                &token,
+            )
             .await?,
     )
     .map_err(upstream)?;
     let metadata: Metadata = yaml_serde::from_str(
         &relay
-            .raw(&format!("{base}/contents/.github/source.yml?ref={sha}"))
+            .raw(
+                &format!("{base}/contents/.github/source.yml?ref={sha}"),
+                &token,
+            )
             .await?,
     )
     .map_err(upstream)?;
@@ -269,7 +276,7 @@ pub async fn handle(
         return Err(StatusCode::FORBIDDEN);
     }
     let jobs: Jobs = relay
-        .json(relay.read(&format!("{runs}/attempts/{attempt}/jobs")))
+        .json(relay.read(&format!("{runs}/attempts/{attempt}/jobs"), &token))
         .await?;
     if jobs
         .jobs
@@ -278,7 +285,7 @@ pub async fn handle(
     {
         return Err(StatusCode::FORBIDDEN);
     }
-    let context = relay.context(&base, sha, &run.path).await?;
+    let context = relay.context(&base, sha, &run.path, &token).await?;
     relay
         .publish(&source, Status::new(&source, &run, context))
         .await?;
