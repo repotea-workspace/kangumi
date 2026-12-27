@@ -1,6 +1,11 @@
 # Tsugeru
 
-Tsugeru listens on port 8080. Install the GitHub App on the target repositories with **Commit statuses: read and write** only. Supply `TSUGERU_APP_ID` and either `TSUGERU_APP_PRIVATE_KEY` (PEM) or `TSUGERU_APP_PRIVATE_KEY_FILE` (mounted PEM path). Set `TSUGERU_ALLOWED_EXECUTION_REPOS` to a comma-separated list of trusted `owner/repo` names. Public execution API reads are anonymous unless `TSUGERU_EXECUTION_TOKEN` is set (Actions and Contents read on execution repos only). Use a read token for sustained traffic to avoid anonymous rate limits.
+Tsugeru listens on port 8080. Supply `TSUGERU_APP_ID` and either `TSUGERU_APP_PRIVATE_KEY` (PEM) or `TSUGERU_APP_PRIVATE_KEY_FILE` (mounted PEM path). Set `TSUGERU_ALLOWED_EXECUTION_REPOS` to a comma-separated list of trusted `owner/repo` names.
+
+- **Source repositories:** Install the GitHub App with **Commit statuses: read and write**. Tsugeru requests only `statuses: write` for status checks and updates.
+- **Execution repositories:** By default, install the same App with **Actions: read** and **Contents: read** for workflow runs, jobs, and files. A nonblank `TSUGERU_EXECUTION_TOKEN` overrides the App for these reads only and needs both read permissions. If unset or blank, Tsugeru uses the App, never anonymous reads.
+
+Tsugeru restricts each installation token to one repository and caches read and status tokens separately, even when both roles use the same repository.
 
 Only enroll execution repositories where push access and the default branch are trusted: the service reads allowed owners from `.github/dynamic-status.yml` on the default branch and the source mapping from `.github/source.yml` at the execution SHA. It reports automatic push workflows, not the receipt workflow. It does not read private source code or artifacts.
 

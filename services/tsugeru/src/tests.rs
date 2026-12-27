@@ -1,4 +1,5 @@
 use super::*;
+use crate::auth::Scope::{ExecutionRead, StatusWrite};
 use axum::{Json, extract::Request, http::StatusCode, response::IntoResponse};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use jsonwebtoken::{Algorithm, Header, encode, get_current_timestamp};
@@ -28,12 +29,21 @@ fn run() -> Value {
 #[derive(Default)]
 struct Calls {
     paths: Vec<String>,
+    reads: Vec<String>,
     writes: Vec<Value>,
 }
 
 async fn mock(calls: Arc<Mutex<Calls>>, request: Request) -> impl IntoResponse {
     let path = request.uri().to_string();
     calls.lock().unwrap().paths.push(path.clone());
+    if path.starts_with("/repos/executor/dynamic-actions/") && !path.ends_with("/installation") {
+        calls.lock().unwrap().reads.push(
+            request.headers()["authorization"]
+                .to_str()
+                .unwrap()
+                .to_owned(),
+        );
+    }
     let response = match path.as_str() {
         "/jwks" => {
             json!({"keys":[{"kty":"RSA","kid":"current","alg":"RS256","n":URL_SAFE_NO_PAD.encode(key().n().to_bytes_be()),"e":"AQAB"}]})
@@ -56,13 +66,35 @@ async fn mock(calls: Arc<Mutex<Calls>>, request: Request) -> impl IntoResponse {
         }
         "/repos/org/widget/installation" => json!({"id":1}),
         "/repos/other/widget/installation" => json!({"id":2}),
-        "/app/installations/1/access_tokens" => {
-            json!({"token":"one","expires_at":"2099-01-01T00:00:00Z"})
+        "/repos/executor/dynamic-actions/installation" => json!({"id":3}),
+        value if value.ends_with("/access_tokens") => {
+            assert_eq!(request.method(), "POST");
+            let body = axum::body::to_bytes(request.into_body(), 4096)
+                .await
+                .unwrap();
+            let payload: Value = serde_json::from_slice(&body).unwrap();
+            let (name, status_token) = match value {
+                "/app/installations/1/access_tokens" => ("widget", "one"),
+                "/app/installations/2/access_tokens" => ("widget", "two"),
+                "/app/installations/3/access_tokens" => ("dynamic-actions", "three"),
+                _ => panic!("unexpected installation: {value}"),
+            };
+            assert_eq!(payload["repositories"], json!([name]));
+            let token = if payload["permissions"] == json!({"statuses":"write"}) {
+                status_token
+            } else {
+                assert_eq!(
+                    payload["permissions"],
+                    json!({"actions":"read","contents":"read"})
+                );
+                "reader"
+            };
+            json!({"token":token,"expires_at":"2099-01-01T00:00:00Z"})
         }
-        "/app/installations/2/access_tokens" => {
-            json!({"token":"two","expires_at":"2099-01-01T00:00:00Z"})
+        value if value.contains("/commits/") => {
+            assert_eq!(request.headers()["authorization"], "Bearer one");
+            json!([])
         }
-        value if value.contains("/commits/") => json!([]),
         value if value == format!("/repos/org/widget/statuses/{SOURCE}") => {
             assert_eq!(request.method(), "POST");
             assert_eq!(request.headers()["authorization"], "Bearer one");
@@ -145,6 +177,7 @@ async fn authenticated_report_and_rejections() {
         assert_eq!(response.status().as_u16(), expected);
     }
     let log = calls.lock().unwrap();
+    assert_eq!(log.reads, ["Bearer reader"; 6]);
     assert_eq!(log.paths.iter().filter(|path| *path == "/jwks").count(), 2);
     assert_eq!(
         log.writes,
@@ -155,21 +188,59 @@ async fn authenticated_report_and_rejections() {
 }
 
 #[tokio::test]
+async fn execution_override_only_replaces_execution_reads() {
+    let (mut relay, calls) = fixture().await;
+    relay.execution_token = Some("override".into());
+    let base = serve(router(relay)).await;
+    let response = reqwest::Client::new().post(format!("{base}/v1/report"))
+        .bearer_auth(jwt(REPO, get_current_timestamp() + 300, "current"))
+        .json(&json!({"execution_repository":REPO,"execution_sha":SHA,"run_id":"42","run_attempt":"2"}))
+        .send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let log = calls.lock().unwrap();
+    assert_eq!(log.reads, ["Bearer override"; 6]);
+    assert!(
+        !log.paths
+            .iter()
+            .any(|path| path == "/repos/executor/dynamic-actions/installation")
+    );
+    assert_eq!(log.writes.len(), 1);
+}
+
+#[tokio::test]
 async fn installation_tokens_are_scoped_and_refreshed() {
-    let (relay, calls) = fixture().await;
+    let (mut relay, calls) = fixture().await;
+    relay.execution_token = Some(String::new());
     for _ in 0..2 {
-        assert_eq!(relay.token("org/widget").await.unwrap(), "one");
-        assert_eq!(relay.token("other/widget").await.unwrap(), "two");
+        assert_eq!(
+            relay.token("org/widget", ExecutionRead).await.unwrap(),
+            "reader"
+        );
+        assert_eq!(relay.token("org/widget", StatusWrite).await.unwrap(), "one");
+        assert_eq!(
+            relay.token("other/widget", StatusWrite).await.unwrap(),
+            "two"
+        );
     }
-    relay.tokens.lock().await.get_mut("org/widget").unwrap().1 = get_current_timestamp() + 299;
-    assert_eq!(relay.token("org/widget").await.unwrap(), "one");
+    relay
+        .tokens
+        .lock()
+        .await
+        .get_mut(&("org/widget".into(), StatusWrite))
+        .unwrap()
+        .1 = get_current_timestamp() + 299;
+    assert_eq!(relay.token("org/widget", StatusWrite).await.unwrap(), "one");
+    assert_eq!(
+        relay.token("org/widget", ExecutionRead).await.unwrap(),
+        "reader"
+    );
     let log = calls.lock().unwrap();
     assert_eq!(
         log.paths
             .iter()
             .filter(|path| *path == "/app/installations/1/access_tokens")
             .count(),
-        2
+        3
     );
     assert_eq!(
         log.paths

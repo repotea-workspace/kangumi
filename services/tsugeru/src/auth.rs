@@ -6,7 +6,7 @@ use jsonwebtoken::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use std::time::Instant;
+use std::{collections::HashMap, time::Instant};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 #[derive(Deserialize)]
@@ -25,6 +25,14 @@ struct Access {
     token: String,
     expires_at: String,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Scope {
+    ExecutionRead,
+    StatusWrite,
+}
+
+pub type TokenCache = HashMap<(String, Scope), (String, u64)>;
 
 impl Relay {
     pub async fn verify(&self, jwt: &str, repo: &str) -> Result<()> {
@@ -64,10 +72,17 @@ impl Relay {
         Ok(())
     }
 
-    pub async fn token(&self, repo: &str) -> Result<String> {
+    pub async fn token(&self, repo: &str, scope: Scope) -> Result<String> {
+        if scope == Scope::ExecutionRead
+            && let Some(token) = &self.execution_token
+            && !token.trim().is_empty()
+        {
+            return Ok(token.clone());
+        }
+        let key = (repo.to_owned(), scope);
         let mut tokens = self.tokens.lock().await;
         let now = get_current_timestamp();
-        if let Some((token, expires)) = tokens.get(repo)
+        if let Some((token, expires)) = tokens.get(&key)
             && *expires >= now + 300
         {
             return Ok(token.clone());
@@ -85,13 +100,26 @@ impl Relay {
                     .bearer_auth(&jwt),
             )
             .await?;
-        let access:Access = self.json(self.client.post(format!("{}/app/installations/{}/access_tokens",self.api,installation.id)).bearer_auth(jwt)
-            .json(&json!({"repositories":[repo.split_once('/').ok_or(StatusCode::FORBIDDEN)?.1],"permissions":{"statuses":"write"}}))).await?;
+        let permissions = match scope {
+            Scope::ExecutionRead => json!({"actions":"read","contents":"read"}),
+            Scope::StatusWrite => json!({"statuses":"write"}),
+        };
+        let (_, name) = repo.split_once('/').ok_or(StatusCode::FORBIDDEN)?;
+        let url = format!(
+            "{}/app/installations/{}/access_tokens",
+            self.api, installation.id
+        );
+        let access: Access = self
+            .json(self.client.post(url).bearer_auth(jwt).json(&json!({
+                "repositories": [name],
+                "permissions": permissions,
+            })))
+            .await?;
         let expires = OffsetDateTime::parse(&access.expires_at, &Rfc3339)
             .map_err(upstream)?
             .unix_timestamp();
         tokens.insert(
-            repo.into(),
+            key,
             (access.token.clone(), expires.try_into().map_err(upstream)?),
         );
         Ok(access.token)
