@@ -4,6 +4,18 @@ from workflow_identity import declared_workflow_name, workflow_contexts
 
 
 class WorkflowIdentityTests(unittest.TestCase):
+    def test_source_prefix_removed_before_collision_handling(self):
+        contexts = workflow_contexts({
+            "a.yml": b'name: "[Image-Review] Staging"',
+            "b.yml": b'name: staging',
+            "c.yml": b'name: "[other] Staging"',
+            "d.yml": b'name: Dispatch',
+        }, "org/image-review")
+        self.assertEqual(contexts["a.yml"], "dynamic / Staging (a.yml)")
+        self.assertEqual(contexts["b.yml"], "dynamic / staging (b.yml)")
+        self.assertEqual(contexts["c.yml"], "dynamic / [other] Staging")
+        self.assertEqual(contexts["d.yml"], "dynamic / Dispatch (d.yml)")
+
     def test_static_yaml_scalar_forms(self):
         cases = {
             b"name: Build # visible comment\non: push\n": "Build",

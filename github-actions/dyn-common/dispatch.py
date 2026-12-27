@@ -3,29 +3,49 @@
 import re
 from pathlib import Path
 
-from github_api import is_source_bot, latest_status, post_status
+from github_api import is_source_bot, post_status
 from source_metadata import (LEGACY_FORMAT, LEGACY_SCHEMA_VERSION, SCHEMA_VERSION,
                              SHA, build_metadata, write_metadata)
 
 
 AUTO_CONTEXT_PREFIX = "dynamic / "
-AUTO_GENERATION = re.compile(r"^Source run (\d+), attempt (\d+):")
+DISPATCH_CONTEXT = "dynamic / dispatch"
 
 
-def dispatch_context(repository):
-    return repository.split("/", 1)[1] + "/dynamic-dispatch"
+def latest_dispatch(api, repository, sha):
+    contexts = (DISPATCH_CONTEXT, repository.split("/", 1)[1] + "/dynamic-dispatch")
+    return next((item for item in api.statuses(repository, sha) if item["context"] in contexts), None)
 
 
-def generation_description(run_id, attempt):
-    return f"Dynamic dispatch: source run {run_id}, attempt {attempt}"
+def generation(value):
+    value = value or ""
+    match = (re.match(r"^(?:Source run |Dynamic dispatch: source run )(\d+), attempt (\d+)(?::|$)", value)
+             or re.search(r"\(#(\d+)\.(\d+)\)$", value))
+    return tuple(map(int, match.groups())) if match else None
+
+
+def description(source, text, target=""):
+    suffix = f' (#{source["run_id"]}.{source["run_attempt"]})'
+    if len(target) + len(suffix) > 140:
+        text += target
+    else:
+        suffix = target + suffix
+    return text[:140 - len(suffix)] + suffix
+
+
+def dispatch_description(source, execution, state, sha=None):
+    verb = {"pending": "Forwarding", "success": "Forwarded"}.get(state, "Forward failed for")
+    target = execution + (f"@{sha[:7]}" if sha else "")
+    return description(source, f'{verb} {source["ref_name"]}', f' → {target}')
 
 
 def source_run_url(server, repository, run_id):
     return f"{server}/{repository}/actions/runs/{run_id}"
 
 
-def automatic_description(source, result):
-    return f'Source run {source["run_id"]}, attempt {source["run_attempt"]}: {result}'
+def automatic_description(source, execution, state, conclusion=None):
+    result = {"pending": "Running", "success": "Passed"}.get(state, f"Failed ({conclusion or 'unknown'})")
+    return description(source, f'{result} on {execution} · {source["ref_name"]}')
 
 
 def latest_automatic_statuses(api, repository, sha):
@@ -37,17 +57,18 @@ def latest_automatic_statuses(api, repository, sha):
         if not isinstance(context, str) or context in seen:
             continue
         seen.add(context)
-        match = AUTO_GENERATION.match(status.get("description", ""))
-        if context.startswith(AUTO_CONTEXT_PREFIX) and match:
-            statuses.append((status, tuple(map(int, match.groups()))))
+        if context.startswith(AUTO_CONTEXT_PREFIX) and context.casefold() != DISPATCH_CONTEXT:
+            parsed = generation(status.get("description"))
+            if parsed:
+                statuses.append((status, parsed))
     return statuses
 
 
-def _prepare_automatic_statuses(api, env, source, prior):
+def _prepare_automatic_statuses(api, env, source, prior, execution):
     url = source_run_url(
         env["GITHUB_SERVER_URL"], source["repository"], source["run_id"]
     )
-    description = automatic_description(source, "queued or running")
+    description = automatic_description(source, execution, "pending")
     current_generation = (source["run_id"], source["run_attempt"])
     for status, generation in prior:
         # Only a rerun of the same source workflow run is known to have the
@@ -72,19 +93,18 @@ def prepare_dispatch(api, env, event, owner, policy, metadata_dir, sentinel_path
         inject_receipt(directory, sentinel_path)
         if api is None:
             return metadata
-    context = dispatch_context(source["repository"])
-    current = latest_status(api, source["repository"], source["sha"], context)
+    current = latest_dispatch(api, source["repository"], source["sha"])
     if current and is_source_bot(current):
-        match = re.fullmatch(r"Dynamic dispatch: source run (\d+), attempt (\d+)", current.get("description", ""))
-        if match and tuple(map(int, match.groups())) > (source["run_id"], source["run_attempt"]):
+        parsed = generation(current.get("description"))
+        if parsed and parsed > (source["run_id"], source["run_attempt"]):
             raise ValueError("a newer source run already owns this SHA")
     prior = []
     if not policy:
         prior = latest_automatic_statuses(
             api, source["repository"], source["sha"]
         )
-        generation = (source["run_id"], source["run_attempt"])
-        if any(item_generation > generation for _, item_generation in prior):
+        current_generation = (source["run_id"], source["run_attempt"])
+        if any(item_generation > current_generation for _, item_generation in prior):
             raise ValueError("a newer source run already owns an automatic status")
     else:
         post_status(api, source["repository"], source["sha"],
@@ -92,14 +112,14 @@ def prepare_dispatch(api, env, event, owner, policy, metadata_dir, sentinel_path
                     "pending", "Waiting for dynamic execution",
                     source_run_url(env["GITHUB_SERVER_URL"], source["repository"], source["run_id"]))
     status = post_status(
-        api, source["repository"], source["sha"], dispatch_context(source["repository"]),
-        "pending", generation_description(source["run_id"], source["run_attempt"]),
+        api, source["repository"], source["sha"], DISPATCH_CONTEXT,
+        "pending", dispatch_description(source, metadata["execution_repository"], "pending"),
         source_run_url(env["GITHUB_SERVER_URL"], source["repository"], source["run_id"]),
     )
     if not is_source_bot(status):
         raise ValueError("status_token must be the source repository GITHUB_TOKEN")
     if not policy:
-        _prepare_automatic_statuses(api, env, source, prior)
+        _prepare_automatic_statuses(api, env, source, prior, metadata["execution_repository"])
     else:
         inject_receipt(directory, sentinel_path)
     return metadata
@@ -116,11 +136,10 @@ def finish_dispatch(api, env, metadata, execution_sha=None):
     if api is None:
         return
     source = metadata["source"]
-    context = dispatch_context(source["repository"])
-    expected_description = generation_description(source["run_id"], source["run_attempt"])
-    current = latest_status(api, source["repository"], source["sha"], context)
+    current_generation = (source["run_id"], source["run_attempt"])
+    current = latest_dispatch(api, source["repository"], source["sha"])
     expected_url = source_run_url(env["GITHUB_SERVER_URL"], source["repository"], source["run_id"])
-    if not current or not is_source_bot(current) or current["description"] != expected_description:
+    if not current or not is_source_bot(current) or generation(current["description"]) != current_generation:
         return  # A newer source run owns this SHA now.
     if execution_sha:
         if current["state"] != "pending" or current["target_url"] != expected_url:
@@ -129,7 +148,6 @@ def finish_dispatch(api, env, metadata, execution_sha=None):
             raise ValueError("execution SHA must be immutable")
         url = f'{env["GITHUB_SERVER_URL"]}/{metadata["execution_repository"]}/commit/{execution_sha}'
         state = "success"
-        description = expected_description
     else:
         forwarded_prefix = (
             f'{env["GITHUB_SERVER_URL"]}/{metadata["execution_repository"]}/commit/'
@@ -145,22 +163,22 @@ def finish_dispatch(api, env, metadata, execution_sha=None):
             return
         url = expected_url
         state = "error"
-        description = expected_description
-    post_status(api, source["repository"], source["sha"], context, state, description, url)
+    execution = metadata["execution_repository"]
+    post_status(api, source["repository"], source["sha"], DISPATCH_CONTEXT, state,
+                dispatch_description(source, execution, state, execution_sha), url)
     if not execution_sha and metadata["policy"]:
         post_status(api, source["repository"], source["sha"],
                     source["repository"].split("/", 1)[1] + "/dynamic-checks",
                     "error", "Dynamic forwarding did not complete", url)
     elif not execution_sha:
-        generation = (source["run_id"], source["run_attempt"])
         for status, status_generation in latest_automatic_statuses(
                 api, source["repository"], source["sha"]):
-            if (status_generation == generation
+            if (status_generation == current_generation
                     and status.get("state") == "pending"
                     and status.get("target_url") == expected_url):
                 post_status(
                     api, source["repository"], source["sha"], status["context"],
-                    "error", automatic_description(source, "forwarding failed"), expected_url,
+                    "error", automatic_description(source, execution, "error", "forwarding failed"), expected_url,
                 )
 
 
@@ -177,23 +195,28 @@ def finalize_failed_trigger(api, env, event, trigger_path, policy="checks-v1"):
     sha = run.get("head_sha", "")
     if not SHA.fullmatch(sha):
         raise ValueError("invalid source SHA")
-    context = dispatch_context(source_repository)
-    current = latest_status(api, source_repository, sha, context)
-    expected = generation_description(run["id"], run["run_attempt"])
+    current = latest_dispatch(api, source_repository, sha)
+    expected = (run["id"], run["run_attempt"])
     url = source_run_url(env["GITHUB_SERVER_URL"], source_repository, run["id"])
     if current is not None and not (
         is_source_bot(current) and current["state"] == "pending"
-        and current["target_url"] == url and current["description"] == expected
+        and current["target_url"] == url and generation(current["description"]) == expected
     ):
         return
-    post_status(api, source_repository, sha, context, "error", expected, url)
+    source = {"run_id": run["id"], "run_attempt": run["run_attempt"],
+              "ref_name": run.get("head_branch") or sha[:7]}
+    execution = env.get("EXECUTION_OWNER", "0xfe10") + "/dynamic-actions"
+    if current and current["description"].startswith("Forwarding "):
+        target = current["description"].rpartition(" → ")[2].split(" ", 1)[0]
+        if re.fullmatch(r"[A-Za-z0-9-]{1,39}/dynamic-actions", target):
+            execution = target
+    post_status(api, source_repository, sha, DISPATCH_CONTEXT, "error",
+                dispatch_description(source, execution, "error"), url)
     if policy:
         post_status(api, source_repository, sha, source_repository.split("/", 1)[1] + "/dynamic-checks",
                     "error", f'Dynamic forwarding {run.get("conclusion") or "failed"}', url)
-    source = {"run_id": run["id"], "run_attempt": run["run_attempt"]}
-    generation = (run["id"], run["run_attempt"])
     for status, status_generation in latest_automatic_statuses(api, source_repository, sha):
-        if (status_generation == generation and status.get("state") == "pending"
+        if (status_generation == expected and status.get("state") == "pending"
                 and status.get("target_url") == url):
             post_status(api, source_repository, sha, status["context"], "error",
-                        automatic_description(source, "forwarding failed"), url)
+                        automatic_description(source, execution, "error", run.get("conclusion")), url)

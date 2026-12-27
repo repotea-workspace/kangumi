@@ -26,7 +26,7 @@ ENV = {
 }
 POLICY = {
     "repository": "owner/project", "repository_id": 10,
-    "dispatch_context": "project/dynamic-dispatch", "status_context": "project/dynamic-checks",
+    "dispatch_context": "dynamic / dispatch", "status_context": "project/dynamic-checks",
     "trigger_workflows": [".github/workflows/trigger.yml"],
     "policies": {"checks-v1": {"workflows": [{"path": "checks.yml", "name": "Checks"}],
                               "missing_after_seconds": 600}},
@@ -312,7 +312,7 @@ class ProtocolTests(unittest.TestCase):
         finalize_failed_trigger(self.source, dict(ENV, GITHUB_EVENT_NAME="workflow_run"),
                                 event, ".github/workflows/trigger.yml", "")
         self.assertEqual([body["context"] for _, body in self.source.posts],
-                         ["project/dynamic-dispatch", "dynamic / Current"])
+                         ["dynamic / dispatch", "dynamic / Current"])
 
     def test_failure_observer_preserves_successful_dispatch(self):
         event = {"repository": {"full_name": "owner/project", "id": 10},
@@ -347,6 +347,15 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(latest_runs([self.run], {self.run["path"]}, execution_ref(metadata)), {})
         tag_run = dict(self.run, head_branch="v1.2.3-project")
         self.assertEqual(latest_runs([tag_run], {self.run["path"]}, execution_ref(metadata))[self.run["path"]], tag_run)
+
+    def test_legacy_policy_accepts_new_receipt(self):
+        config = {"schema_version": 1, "execution_repository": "executor/dynamic-actions",
+                  "sources": {"project": dict(POLICY, dispatch_context="project/dynamic-dispatch")}}
+        policy = load_policy(config, "project", "executor/dynamic-actions")
+        self.assertEqual(policy["dispatch_context"], "dynamic / dispatch")
+        self.source.history[0].update(context="dynamic / dispatch",
+                                      description="Forwarded feature/test → executor/dynamic-actions@bbbbbbb (#100.1)")
+        self.assertEqual(self.reporter.report(EXEC_SHA)["state"], "success")
 
     def test_result_context_must_match_source_contract(self):
         config = {"schema_version": 1, "execution_repository": "executor/dynamic-actions",

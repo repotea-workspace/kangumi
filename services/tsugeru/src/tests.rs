@@ -182,7 +182,7 @@ async fn authenticated_report_and_rejections() {
     assert_eq!(
         log.writes,
         vec![
-            json!({"context":"dynamic / [widget] Check","description":"Source run 123, attempt 1: passed","state":"success","target_url":"https://github.com/executor/dynamic-actions/actions/runs/42"})
+            json!({"context":"dynamic / Check","description":"Passed on executor/dynamic-actions · main (#123.1)","state":"success","target_url":"https://github.com/executor/dynamic-actions/actions/runs/42"})
         ]
     );
 }
@@ -253,7 +253,7 @@ async fn installation_tokens_are_scoped_and_refreshed() {
 
 #[test]
 fn automatic_status_parity() {
-    let source = status::Source {
+    let mut source = status::Source {
         repository: "org/widget".into(),
         ref_type: "branch".into(),
         ref_name: "main".into(),
@@ -263,32 +263,49 @@ fn automatic_status_parity() {
     };
     let mut run: status::Run = serde_json::from_value(run()).unwrap();
     for (phase, conclusion, state, result) in [
-        ("queued", None, "pending", "queued or running"),
+        ("queued", None, "pending", "Running"),
         (
             "completed",
             Some("cancelled"),
             "failure",
-            "failed (cancelled)",
+            "Failed (cancelled)",
         ),
-        ("completed", None, "failure", "failed (unknown)"),
+        ("completed", None, "failure", "Failed (unknown)"),
     ] {
         run.status = phase.into();
         run.conclusion = conclusion.map(String::from);
         let status = status::Status::new(&source, &run, "dynamic / Check".into());
         assert_eq!(status.state, state);
+        assert_eq!(status.generation(), Some((123, 2)));
         assert_eq!(
             status.description.unwrap(),
-            format!("Source run 123, attempt 2: {result}")
+            format!("{result} on executor/dynamic-actions · main (#123.2)")
         );
+    }
+    source.ref_name = "茶".repeat(200);
+    let mut status = status::Status::new(&source, &run, "dynamic / Check".into());
+    assert_eq!(status.description.as_ref().unwrap().chars().count(), 140);
+    assert_eq!(status.generation(), Some((123, 2)));
+    for legacy in [
+        "Source run 125, attempt 1: passed",
+        "Dynamic dispatch: source run 125, attempt 1",
+    ] {
+        status.description = Some(legacy.into());
+        assert_eq!(status.generation(), Some((125, 1)));
     }
     let contexts = status::contexts(
         [
-            ("a.yml".into(), "Check".into()),
+            ("a.yml".into(), "[WiDget] Check".into()),
             ("b.yml".into(), "check".into()),
+            ("c.yml".into(), "Dispatch".into()),
+            ("d.yml".into(), "[Other] Check".into()),
         ]
         .into(),
+        "widget",
     );
     assert_eq!(contexts["a.yml"], "dynamic / Check (a.yml)");
+    assert_eq!(contexts["c.yml"], "dynamic / Dispatch (c.yml)");
+    assert_eq!(contexts["d.yml"], "dynamic / [Other] Check");
     assert_eq!(
         status::workflow_name(".github/workflows/test.yml", "on: push"),
         "test.yml"

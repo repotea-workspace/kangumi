@@ -113,7 +113,14 @@ impl Relay {
             .await
             .map_err(upstream)
     }
-    async fn context(&self, base: &str, sha: &str, path: &str, token: &str) -> Result<String> {
+    async fn context(
+        &self,
+        base: &str,
+        sha: &str,
+        path: &str,
+        token: &str,
+        repository: &str,
+    ) -> Result<String> {
         let files: Vec<File> = self
             .json(self.read(
                 &format!("{base}/contents/.github/workflows?ref={sha}"),
@@ -139,7 +146,9 @@ impl Relay {
             let raw = self.raw(url.as_str(), token).await?;
             names.insert(file.path.clone(), workflow_name(&file.path, &raw));
         }
-        contexts(names).remove(path).ok_or(StatusCode::FORBIDDEN)
+        contexts(names, repository)
+            .remove(path)
+            .ok_or(StatusCode::FORBIDDEN)
     }
     async fn publish(&self, source: &Source, status: Status) -> Result<()> {
         let repo = &source.repository;
@@ -285,7 +294,7 @@ pub async fn handle(
     {
         return Err(StatusCode::FORBIDDEN);
     }
-    let context = relay.context(&base, sha, &run.path, &token).await?;
+    let context = relay.context(&base, sha, &run.path, &token, name).await?;
     relay
         .publish(&source, Status::new(&source, &run, context))
         .await?;

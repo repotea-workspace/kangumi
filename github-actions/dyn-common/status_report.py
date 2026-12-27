@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from dispatch import generation_description
+from dispatch import automatic_description, generation, latest_dispatch
 from workflow_identity import declared_workflow_name, workflow_contexts
 from github_api import GitHubError, is_source_bot, latest_status, post_status
 from source_metadata import SHA, read_remote_metadata
@@ -80,12 +80,11 @@ class StatusReporter:
 
     def attestation(self, metadata, execution_sha):
         source = metadata["source"]
-        status = latest_status(self.source_api, source["repository"], source["sha"],
-                               self.policy["dispatch_context"])
+        status = latest_dispatch(self.source_api, source["repository"], source["sha"])
         expected_url = f"{self.server_url}/{self.execution_repository}/commit/{execution_sha}"
         if (not status or not is_source_bot(status) or status["state"] != "success"
                 or status["target_url"] != expected_url
-                or status["description"] != generation_description(source["run_id"], source["run_attempt"])):
+                or generation(status["description"]) != (source["run_id"], source["run_attempt"])):
             return None
         return status
 
@@ -179,10 +178,9 @@ class StatusReporter:
         if receipt is None:
             result = {"execution_sha": execution_sha, "skipped": "no current source-owned dispatch receipt"}
             source = metadata["source"]
-            current = latest_status(self.source_api, source["repository"], source["sha"],
-                                    self.policy["dispatch_context"])
+            current = latest_dispatch(self.source_api, source["repository"], source["sha"])
             if (current and is_source_bot(current) and current["state"] == "pending"
-                    and current["description"] == generation_description(source["run_id"], source["run_attempt"])):
+                    and generation(current["description"]) == (source["run_id"], source["run_attempt"])):
                 result.update(retry_reason="dispatch_receipt", retry_after_seconds=5)
             return result
         source = metadata["source"]
@@ -213,7 +211,7 @@ class StatusReporter:
         required_selected = {
             path: selected[path] for path in required if path in selected
         }
-        contexts = workflow_contexts(workflows)
+        contexts = workflow_contexts(workflows, source["repository"])
         commit = self.execution_api.get(f"/repos/{self.execution_repository}/commits/{execution_sha}")
         age = (self.now - timestamp(commit["commit"]["committer"]["date"])).total_seconds()
         state, description = aggregate(
@@ -250,16 +248,7 @@ class StatusReporter:
                 else "success" if run.get("conclusion") == "success"
                 else "failure"
             )
-            if state == "pending":
-                result = "queued or running"
-            elif state == "success":
-                result = "passed"
-            else:
-                result = "failed (" + (run.get("conclusion") or "unknown") + ")"
-            description = (
-                f'Source run {source["run_id"]}, attempt '
-                f'{source["run_attempt"]}: {result}'
-            )
+            description = automatic_description(source, self.execution_repository, state, run.get("conclusion"))
             url = (
                 f'{self.server_url}/{self.execution_repository}/actions/runs/'
                 f'{run["id"]}'

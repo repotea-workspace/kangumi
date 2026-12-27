@@ -6,7 +6,7 @@ workflow manifest. Explicit policy mode instead binds the dispatch through a
 source-owned commit status and injects the receiver sentinel. Existing callers
 following `@main` pick this up on their next Trigger run. Deployed Triggers pass
 `status_token: ${{ github.token }}` and grant `contents: read` plus
-`statuses: write`. This initializes the source-owned `<repo>/dynamic-dispatch`
+`statuses: write`. This initializes the source-owned `dynamic / dispatch`
 context before forwarding; success means the batch was forwarded, not that tests
 passed. A rerun of the same source Trigger resets previously observed detail
 statuses to pending. A different Trigger run on the same SHA does not reset those
@@ -20,6 +20,7 @@ shared action alone cannot install a receiver in a different repository.
 
 Auto mode reports each actually scheduled workflow under
 `dynamic / <declared workflow name>`, linking directly to its execution run.
+A leading `[source-repo] ` is removed case-insensitively before resolving name collisions.
 The name is read from the exact forwarded workflow bytes, not the mutable workflow
 registry or run payload. A missing or unsupported static name falls back to the
 filename; duplicate names append the filename; long contexts use deterministic
@@ -146,7 +147,7 @@ is true. Invalid patterns or metadata fail the Action. Outputs are `repository`,
 
 ## Status lifecycle
 
-- `<repo>/dynamic-dispatch` is written by the source GITHUB_TOKEN. Pending means
+- `dynamic / dispatch` is written by the source GITHUB_TOKEN. Pending means
   forwarding started; success binds the source run and attempt to the immutable
   execution commit; error means forwarding failed.
 - `<repo>/dynamic-checks` is reset to pending before dispatch. The trusted receiver
