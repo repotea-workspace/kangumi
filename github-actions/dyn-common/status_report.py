@@ -79,12 +79,17 @@ class StatusReporter:
                 or generation(status["description"]) != (source["run_id"], source["run_attempt"])):
             return None
         legacy_url = f"{self.server_url}/{self.execution_repository}/commit/{execution_sha}"
-        if status["target_url"] != legacy_url:
-            expected = dispatch_description(source, self.execution_repository, "success", execution_sha)
-            if (status["target_url"] != dispatch_url(self.server_url, self.execution_repository, metadata)
-                    or status["description"] != expected):
-                return None
-        return status
+        if status["target_url"] == legacy_url:
+            return status
+        if status["target_url"] != dispatch_url(self.server_url, self.execution_repository, metadata):
+            return None
+        if status["description"] == dispatch_description(
+                source, self.execution_repository, "success", execution_sha, legacy_full_sha=True):
+            return status
+        if status["description"] != dispatch_description(source, self.execution_repository, "success", execution_sha):
+            return None
+        commit = self.execution_api.get(f"/repos/{self.execution_repository}/commits/{execution_sha[:7]}")
+        return status if commit["sha"] == execution_sha else None
 
     def verify_source_run(self, metadata):
         source = metadata["source"]

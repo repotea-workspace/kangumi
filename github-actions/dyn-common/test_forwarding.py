@@ -32,7 +32,14 @@ class AutomaticForwardingTests(unittest.TestCase):
         self.assertEqual(generation(text), (100, 2))
         text = dispatch_description(source, "x" * 39 + "/dynamic-actions", "success", "a" * 64)
         self.assertLessEqual(len(text), 140)
-        self.assertTrue(text.endswith("@" + "a" * 64 + " (#100.2)"))
+        self.assertTrue(text.endswith("@aaaaaaa (#100.2)"))
+
+    def test_dispatch_description_with_empty_or_short_sha(self):
+        source = {"ref_name": "main", "run_id": 100, "run_attempt": 2}
+        for sha, suffix in ((None, ""), ("", ""), ("abc", "@abc")):
+            with self.subTest(sha=sha):
+                text = dispatch_description(source, "executor/dynamic-actions", "success", sha)
+                self.assertEqual(text, f"Forwarded main → executor/dynamic-actions{suffix} (#100.2)")
 
     def test_default_injects_receipt_without_source_status_token(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -129,10 +136,10 @@ class AutomaticForwardingTests(unittest.TestCase):
             metadata = prepare_dispatch(
                 api, env, {"repository": {"id": 10}}, "executor", "", directory, sentinel
             )
-            finish_dispatch(api, env, metadata, "f" * 40)
+            finish_dispatch(api, env, metadata, "5d408390f09a0967d42074691b2a3face83a9bfd")
             self.assertEqual(api.posts[-1][1]["context"], "dynamic / dispatch")
             self.assertEqual(api.posts[-1][1]["description"],
-                             "Forwarded feature/test → executor/dynamic-actions@" + "f" * 40 + " (#100.2)")
+                             "Forwarded feature/test → executor/dynamic-actions@5d40839 (#100.2)")
             self.assertEqual(api.posts[-1][1]["state"], "success")
             self.assertEqual(api.posts[-1][1]["target_url"],
                              "https://github.com/executor/dynamic-actions/actions?query=branch%3Aowner%2Fproject")
