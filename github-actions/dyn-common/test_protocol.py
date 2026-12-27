@@ -276,10 +276,20 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(self.source.history[0]["state"], "success")
             self.assertEqual(self.source.history[0]["target_url"],
                              "https://github.com/executor/dynamic-actions/actions?query=branch%3Aowner%2Fproject")
+            self.execution.values["/repos/executor/dynamic-actions/commits/bbbbbbb"] = {"sha": EXEC_SHA}
             self.assertIsNotNone(self.reporter.attestation(metadata, EXEC_SHA))
             self.assertIsNone(self.reporter.attestation(metadata, EXEC_SHA[:-1] + "c"))
             self.source.history[0]["target_url"] += "-other"
             self.assertIsNone(self.reporter.attestation(metadata, EXEC_SHA))
+
+    def test_full_sha_actions_receipt_remains_valid(self):
+        self.source.history[0].update(
+            context="dynamic / dispatch",
+            description=f"Forwarded feature/test → executor/dynamic-actions@{EXEC_SHA} (#100.1)",
+            target_url="https://github.com/executor/dynamic-actions/actions?query=branch%3Aowner%2Fproject",
+        )
+        self.assertIsNotNone(self.reporter.attestation(self.metadata, EXEC_SHA))
+        self.assertIsNone(self.reporter.attestation(self.metadata, EXEC_SHA[:-1] + "c"))
 
     def test_old_prepare_cannot_reset_new_generation(self):
         self.source.history[0]["description"] = "Dynamic dispatch: source run 101, attempt 1"

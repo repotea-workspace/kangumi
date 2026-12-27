@@ -34,8 +34,10 @@ def description(source, text, target="", sha=None):
     return text[:140 - len(suffix)] + suffix
 
 
-def dispatch_description(source, execution, state, sha=None):
+def dispatch_description(source, execution, state, sha=None, *, legacy_full_sha=False):
     verb = {"pending": "Forwarding", "success": "Forwarded"}.get(state, "Forward failed for")
+    if sha and not legacy_full_sha:
+        sha = sha[:7]
     return description(source, f'{verb} {source.get("ref_name") or ""}', f' → {execution}', sha)
 
 
