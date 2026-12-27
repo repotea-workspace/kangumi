@@ -149,7 +149,9 @@ is true. Invalid patterns or metadata fail the Action. Outputs are `repository`,
 
 - `dynamic / dispatch` is written by the source GITHUB_TOKEN. Pending means
   forwarding started; success binds the source run and attempt to the immutable
-  execution commit; error means forwarding failed.
+  execution commit in the description. **Details** on success opens the execution
+  repository's Actions runs filtered by the forwarded branch or tag. Error means
+  forwarding failed.
 - `<repo>/dynamic-checks` is reset to pending before dispatch. The trusted receiver
   reports pending until all required workflows finish, success only if each
   workflow succeeds, failure for other terminal conclusions, and error if a

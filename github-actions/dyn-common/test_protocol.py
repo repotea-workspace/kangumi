@@ -274,7 +274,12 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual((folder / "workflows/dyn-receipt.yml").read_text(), "trusted receipt")
             finish_dispatch(self.source, ENV, metadata, EXEC_SHA)
             self.assertEqual(self.source.history[0]["state"], "success")
-            self.assertTrue(self.source.history[0]["target_url"].endswith(EXEC_SHA))
+            self.assertEqual(self.source.history[0]["target_url"],
+                             "https://github.com/executor/dynamic-actions/actions?query=branch%3Aowner%2Fproject")
+            self.assertIsNotNone(self.reporter.attestation(metadata, EXEC_SHA))
+            self.assertIsNone(self.reporter.attestation(metadata, EXEC_SHA[:-1] + "c"))
+            self.source.history[0]["target_url"] += "-other"
+            self.assertIsNone(self.reporter.attestation(metadata, EXEC_SHA))
 
     def test_old_prepare_cannot_reset_new_generation(self):
         self.source.history[0]["description"] = "Dynamic dispatch: source run 101, attempt 1"
