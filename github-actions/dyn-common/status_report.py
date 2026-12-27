@@ -2,7 +2,8 @@
 
 from datetime import datetime, timezone
 
-from dispatch import automatic_description, generation, latest_dispatch
+from dispatch import (automatic_description, dispatch_description, dispatch_url,
+                      execution_ref, generation, latest_dispatch)
 from workflow_identity import declared_workflow_name, workflow_contexts
 from github_api import GitHubError, is_source_bot, latest_status, post_status
 from source_metadata import SHA, read_remote_metadata
@@ -12,13 +13,6 @@ RECEIPT_PATH = ".github/workflows/dyn-receipt.yml"
 
 def timestamp(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-
-def execution_ref(metadata):
-    source = metadata["source"]
-    if source["ref_type"] == "tag":
-        return source["ref_name"] + "-" + source["repository"].split("/", 1)[1]
-    return source["repository"]
 
 
 def latest_runs(runs, required, expected_ref):
@@ -81,11 +75,15 @@ class StatusReporter:
     def attestation(self, metadata, execution_sha):
         source = metadata["source"]
         status = latest_dispatch(self.source_api, source["repository"], source["sha"])
-        expected_url = f"{self.server_url}/{self.execution_repository}/commit/{execution_sha}"
         if (not status or not is_source_bot(status) or status["state"] != "success"
-                or status["target_url"] != expected_url
                 or generation(status["description"]) != (source["run_id"], source["run_attempt"])):
             return None
+        legacy_url = f"{self.server_url}/{self.execution_repository}/commit/{execution_sha}"
+        if status["target_url"] != legacy_url:
+            expected = dispatch_description(source, self.execution_repository, "success", execution_sha)
+            if (status["target_url"] != dispatch_url(self.server_url, self.execution_repository, metadata)
+                    or status["description"] != expected):
+                return None
         return status
 
     def verify_source_run(self, metadata):

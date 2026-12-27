@@ -10,19 +10,29 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from dispatch import dispatch_description, finish_dispatch, generation, prepare_dispatch
+from dispatch import dispatch_description, dispatch_url, finish_dispatch, generation, prepare_dispatch
 from receiver import group_owners, report_group
 from source_metadata import checkout_ref, build_metadata
 from test_protocol import BOT, ENV, FakeAPI, EXEC_SHA, POLICY
 
 
 class AutomaticForwardingTests(unittest.TestCase):
+    def test_dispatch_url_for_tag_and_missing_ref(self):
+        source = {"repository": "owner/project", "ref_type": "tag", "ref_name": "release/v1+2"}
+        self.assertEqual(dispatch_url("https://example.test", "executor/dynamic-actions", {"source": source}),
+                         "https://example.test/executor/dynamic-actions/actions?query=branch%3Arelease%2Fv1%2B2-project")
+        self.assertEqual(dispatch_url("https://example.test", "executor/dynamic-actions", {"source": {}}),
+                         "https://example.test/executor/dynamic-actions/actions")
+
     def test_long_dispatch_preserves_generation(self):
         source = {"ref_name": "茶" * 200, "run_id": 100, "run_attempt": 2}
         text = dispatch_description(source, "executor/dynamic-actions", "success")
         self.assertEqual(len(text), 140)
         self.assertTrue(text.endswith(" → executor/dynamic-actions (#100.2)"))
         self.assertEqual(generation(text), (100, 2))
+        text = dispatch_description(source, "x" * 39 + "/dynamic-actions", "success", "a" * 64)
+        self.assertLessEqual(len(text), 140)
+        self.assertTrue(text.endswith("@" + "a" * 64 + " (#100.2)"))
 
     def test_default_injects_receipt_without_source_status_token(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -122,9 +132,10 @@ class AutomaticForwardingTests(unittest.TestCase):
             finish_dispatch(api, env, metadata, "f" * 40)
             self.assertEqual(api.posts[-1][1]["context"], "dynamic / dispatch")
             self.assertEqual(api.posts[-1][1]["description"],
-                             "Forwarded feature/test → executor/dynamic-actions@fffffff (#100.2)")
+                             "Forwarded feature/test → executor/dynamic-actions@" + "f" * 40 + " (#100.2)")
             self.assertEqual(api.posts[-1][1]["state"], "success")
-            self.assertTrue(api.posts[-1][1]["target_url"].endswith("/commit/" + "f" * 40))
+            self.assertEqual(api.posts[-1][1]["target_url"],
+                             "https://github.com/executor/dynamic-actions/actions?query=branch%3Aowner%2Fproject")
             self.assertFalse(any(
                 body["context"] == "dynamic / Checks" and body["state"] == "success"
                 for _, body in api.posts

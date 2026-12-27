@@ -2,6 +2,7 @@
 
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 from github_api import is_source_bot, post_status
 from source_metadata import (LEGACY_FORMAT, LEGACY_SCHEMA_VERSION, SCHEMA_VERSION,
@@ -24,8 +25,8 @@ def generation(value):
     return tuple(map(int, match.groups())) if match else None
 
 
-def description(source, text, target=""):
-    suffix = f' (#{source["run_id"]}.{source["run_attempt"]})'
+def description(source, text, target="", sha=None):
+    suffix = (f"@{sha}" if sha else "") + f' (#{source["run_id"]}.{source["run_attempt"]})'
     if len(target) + len(suffix) > 140:
         text += target
     else:
@@ -35,8 +36,23 @@ def description(source, text, target=""):
 
 def dispatch_description(source, execution, state, sha=None):
     verb = {"pending": "Forwarding", "success": "Forwarded"}.get(state, "Forward failed for")
-    target = execution + (f"@{sha[:7]}" if sha else "")
-    return description(source, f'{verb} {source["ref_name"]}', f' → {target}')
+    return description(source, f'{verb} {source.get("ref_name") or ""}', f' → {execution}', sha)
+
+
+def execution_ref(metadata):
+    source = metadata["source"]
+    repository = source.get("repository")
+    if source.get("ref_type") == "branch":
+        return repository
+    if source.get("ref_type") == "tag" and source.get("ref_name") and repository:
+        return source["ref_name"] + "-" + repository.rsplit("/", 1)[-1]
+    return None
+
+
+def dispatch_url(server, execution, metadata):
+    url = f"{server}/{execution}/actions"
+    target_ref = execution_ref(metadata)
+    return url + "?query=branch%3A" + quote(target_ref, safe="") if target_ref else url
 
 
 def source_run_url(server, repository, run_id):
@@ -139,6 +155,8 @@ def finish_dispatch(api, env, metadata, execution_sha=None):
     current_generation = (source["run_id"], source["run_attempt"])
     current = latest_dispatch(api, source["repository"], source["sha"])
     expected_url = source_run_url(env["GITHUB_SERVER_URL"], source["repository"], source["run_id"])
+    execution = metadata["execution_repository"]
+    actions_url = dispatch_url(env["GITHUB_SERVER_URL"], execution, metadata)
     if not current or not is_source_bot(current) or generation(current["description"]) != current_generation:
         return  # A newer source run owns this SHA now.
     if execution_sha:
@@ -146,24 +164,21 @@ def finish_dispatch(api, env, metadata, execution_sha=None):
             return
         if not SHA.fullmatch(execution_sha):
             raise ValueError("execution SHA must be immutable")
-        url = f'{env["GITHUB_SERVER_URL"]}/{metadata["execution_repository"]}/commit/{execution_sha}'
+        url = actions_url
         state = "success"
     else:
-        forwarded_prefix = (
-            f'{env["GITHUB_SERVER_URL"]}/{metadata["execution_repository"]}/commit/'
-        )
+        forwarded_prefix = f'{env["GITHUB_SERVER_URL"]}/{execution}/commit/'
         target = current.get("target_url", "")
         pending = current.get("state") == "pending" and target == expected_url
         forwarded = (
             current.get("state") == "success"
-            and target.startswith(forwarded_prefix)
-            and SHA.fullmatch(target[len(forwarded_prefix):])
+            and (target == actions_url
+                 or (target.startswith(forwarded_prefix) and SHA.fullmatch(target[len(forwarded_prefix):])))
         )
         if not pending and not forwarded:
             return
         url = expected_url
         state = "error"
-    execution = metadata["execution_repository"]
     post_status(api, source["repository"], source["sha"], DISPATCH_CONTEXT, state,
                 dispatch_description(source, execution, state, execution_sha), url)
     if not execution_sha and metadata["policy"]:
