@@ -45,11 +45,11 @@ preserves a caller's explicit branch/tag ref for compatibility; its status obser
 that workflow and does not claim the workflow tested an immutable checkout.
 Explicit aggregate policies retain their strict exact-SHA checkout contract.
 
-The receiver listens to `in_progress` and `completed` events for all execution
-workflow names while excluding its own default branch. First-start events create
-a skipped workflow record but allocate no runner; rerun starts restore pending.
-Completion events, including the injected receipt's completion, reconcile only
-their immutable execution SHA. There is no scheduled scan or `requested` hook.
+The receiver listens to `requested`, `in_progress` and `completed` events for all
+execution workflow names outside its default branch. With `relay-url`, dyn-status
+calls Tsugeru directly on the first attempt and reruns without waiting for a
+receipt or completion. Tsugeru reports the current run, not the entire batch.
+Receipt starts are skipped and receipt completion is a no-op for Tsugeru.
 A manual invocation requires a full execution SHA. Artifacts are retained seven
 days; expired artifacts cannot be verified. Missed events or API outages require
 rerunning the receiver or manual SHA reconciliation. The existing tag-forwarding
@@ -202,16 +202,14 @@ Use the following job gate and no `schedule` trigger:
 if: >-
   github.event_name == 'workflow_dispatch' ||
   github.event.action == 'completed' ||
-  (github.event.action == 'in_progress' &&
-   github.event.workflow_run.run_attempt > 1)
+  ((github.event.action == 'requested' || github.event.action == 'in_progress') &&
+   github.event.workflow_run.path != '.github/workflows/dyn-receipt.yml')
 ```
 
-Serialize the reporting job by immutable execution SHA with
-`cancel-in-progress: false`. Put concurrency on the job, after the gate, so a
-skipped first-start event cannot displace a pending completion job. An event
-reconciles the entire batch, so replacing another pending event for the same batch
-does not discard a different batch. Do not use a credential-group-wide queue:
-without periodic repair, GitHub replacing a queued job could lose another SHA.
+With Tsugeru, group reporting jobs by `github.event.workflow_run.id` with
+`cancel-in-progress: false` so sibling workflows on one SHA cannot replace each
+other's pending completion jobs. Use `inputs.execution_sha` for manual runs.
+The legacy batch reconciliation path below instead groups by execution SHA.
 
 GitHub shares workflow IDs and names across execution branches. Accept all names,
 then verify the attested paths/bytes instead of filtering on mutable names. The

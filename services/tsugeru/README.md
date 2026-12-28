@@ -9,6 +9,8 @@ Tsugeru restricts each installation token to one repository and caches read and 
 
 Only enroll execution repositories where push access and the default branch are trusted: the service reads allowed owners from `.github/dynamic-status.yml` on the default branch and the source mapping from `.github/source.yml` at the execution SHA. It reports automatic push workflows, not the receipt workflow. It does not read private source code or artifacts.
 
+Subscribe to `requested`, `in_progress` and `completed`, skipping receipt starts. Serialize events by execution run ID. Tsugeru reads the current run on every report, including attempt one. An active run posts `pending` (`Running on …`) without looking up jobs, which may not exist yet. Completed runs validate job identities before reporting success or failure, even when a delayed start triggered the report.
+
 In the execution repository's trusted `workflow_run` receiver, grant `id-token: write` and use the following report step. `relay-audience` must match `TSUGERU_OIDC_AUDIENCE` (both default to `tsugeru-status`). Leave `relay-url` unset to retain existing dispatch and manual reconciliation behavior.
 
 ```yaml
