@@ -125,6 +125,13 @@ class RelayTests(unittest.TestCase):
             self.report()
         self.assertEqual(self.source.posts, [])
 
+    def test_first_start_accepts_current_run_without_waiting_for_completion(self):
+        for status in ("requested", "queued", "in_progress"):
+            with self.subTest(status=status), patch("time.sleep", side_effect=AssertionError):
+                self.event["inputs"].update(run_id="500", run_attempt="1", run_status=status)
+                self.fixture.execution_run.update(status=status, run_attempt=1, conclusion=None)
+                self.assertEqual(self.report()["workflows"][0]["state"], "pending")
+
     def test_event_rerun_refreshes_stale_listing(self):
         stale = dict(self.fixture.execution_run)
         fresh = dict(stale, run_attempt=2, status="in_progress", conclusion=None)

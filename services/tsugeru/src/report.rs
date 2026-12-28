@@ -284,15 +284,17 @@ pub async fn handle(
     {
         return Err(StatusCode::FORBIDDEN);
     }
-    let jobs: Jobs = relay
-        .json(relay.read(&format!("{runs}/attempts/{attempt}/jobs"), &token))
-        .await?;
-    if jobs
-        .jobs
-        .iter()
-        .any(|job| job.run_id != id || job.head_sha != *sha)
-    {
-        return Err(StatusCode::FORBIDDEN);
+    if run.status == "completed" {
+        let jobs: Jobs = relay
+            .json(relay.read(&format!("{runs}/attempts/{attempt}/jobs"), &token))
+            .await?;
+        if jobs
+            .jobs
+            .iter()
+            .any(|job| job.run_id != id || job.head_sha != *sha)
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
     }
     let context = relay.context(&base, sha, &run.path, &token, name).await?;
     relay

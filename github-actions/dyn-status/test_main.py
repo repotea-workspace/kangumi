@@ -32,7 +32,14 @@ class MainTests(unittest.TestCase):
                    "GITHUB_REPOSITORY": repo["full_name"], "GITHUB_RUN_ID": "999",
                    "RELAY_URL": "https://relay.example/", "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "request",
                    "ACTIONS_ID_TOKEN_REQUEST_URL": "https://issuer.example/token?api=1"}
-            for audience, expected in (("", "tsugeru-status"), ("test/a", "test%2Fa")):
+            for action, status, attempt, audience, expected in (
+                    ("requested", "queued", 1, "", "tsugeru-status"),
+                    ("in_progress", "in_progress", 1, "", "tsugeru-status"),
+                    ("completed", "completed", 2, "test/a", "test%2Fa")):
+                event["action"] = action
+                event["workflow_run"].update(status=status, run_attempt=attempt,
+                                             conclusion="success" if status == "completed" else None)
+                path.write_text(json.dumps(event))
                 env["RELAY_AUDIENCE"] = audience
                 with patch.dict(os.environ, env, clear=True), patch.object(main, "build_opener") as build, \
                         patch.object(main, "GitHub") as client:
@@ -46,7 +53,7 @@ class MainTests(unittest.TestCase):
                     self.assertEqual(report.full_url, "https://relay.example/v1/report")
                     self.assertEqual(report.headers["Authorization"], "Bearer signed")
                     self.assertEqual(json.loads(report.data), {"execution_repository": repo["full_name"],
-                                     "execution_sha": EXEC_SHA, "run_id": "123", "run_attempt": "2"})
+                                     "execution_sha": EXEC_SHA, "run_id": "123", "run_attempt": str(attempt)})
                     send.side_effect = OSError("unavailable")
                     with self.assertRaises(OSError):
                         main.main()

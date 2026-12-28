@@ -120,7 +120,7 @@ def source_report(execution, source, repository, origin, event, server_url, summ
         attempt, status = payload.get("run_attempt"), payload.get("run_status")
         if (not isinstance(run_id, str) or not run_id.isascii() or not run_id.isdecimal() or int(run_id) <= 0
                 or not isinstance(attempt, str) or not attempt.isascii() or not attempt.isdecimal() or int(attempt) <= 0
-                or status not in ("in_progress", "completed")):
+                or status not in ("requested", "queued", "in_progress", "completed")):
             raise ValueError("invalid triggering run notification")
         event_run = {"id": int(run_id), "head_sha": sha, "run_attempt": int(attempt), "status": status}
         execution = EventExecution(execution, repository, event_run)

@@ -28,6 +28,7 @@ fn run() -> Value {
 
 #[derive(Default)]
 struct Calls {
+    current_run: Option<Value>,
     paths: Vec<String>,
     reads: Vec<String>,
     writes: Vec<Value>,
@@ -48,7 +49,12 @@ async fn mock(calls: Arc<Mutex<Calls>>, request: Request) -> impl IntoResponse {
         "/jwks" => {
             json!({"keys":[{"kty":"RSA","kid":"current","alg":"RS256","n":URL_SAFE_NO_PAD.encode(key().n().to_bytes_be()),"e":"AQAB"}]})
         }
-        "/repos/executor/dynamic-actions/actions/runs/42" => run(),
+        "/repos/executor/dynamic-actions/actions/runs/42" => calls
+            .lock()
+            .unwrap()
+            .current_run
+            .clone()
+            .unwrap_or_else(run),
         "/repos/executor/dynamic-actions/actions/runs/42/attempts/2/jobs" => {
             json!({"jobs":[{"run_id":42,"head_sha":SHA}]})
         }
@@ -145,6 +151,34 @@ fn jwt(repo: &str, expiry: u64, kid: &str) -> String {
     let mut header = Header::new(Algorithm::RS256);
     header.kid = Some(kid.into());
     encode(&header,&json!({"iss":"https://token.actions.githubusercontent.com","aud":"tsugeru-status","repository":repo,"exp":expiry}),&signing_key()).unwrap()
+}
+
+#[tokio::test]
+async fn first_attempt_reports_pending_before_jobs_exist() {
+    let (relay, calls) = fixture().await;
+    let base = serve(router(relay)).await;
+    let client = reqwest::Client::new();
+    for status in ["queued", "in_progress"] {
+        let mut current = run();
+        current["run_attempt"] = json!(1);
+        current["status"] = json!(status);
+        current["conclusion"] = Value::Null;
+        calls.lock().unwrap().current_run = Some(current);
+        let response = client
+            .post(format!("{base}/v1/report"))
+            .bearer_auth(jwt(REPO, get_current_timestamp() + 300, "current"))
+            .json(&json!({"execution_repository":REPO,"execution_sha":SHA,"run_id":"42","run_attempt":"1"}))
+            .send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let log = calls.lock().unwrap();
+        assert!(!log.paths.iter().any(|path| path.ends_with("/jobs")));
+        let written = log.writes.last().unwrap();
+        assert_eq!(written["state"], "pending");
+        assert_eq!(
+            written["description"],
+            "Running on executor/dynamic-actions · main (#123.1)"
+        );
+    }
 }
 
 #[tokio::test]
