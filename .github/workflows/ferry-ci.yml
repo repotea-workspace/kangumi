@@ -22,8 +22,8 @@ jobs:
       run:
         working-directory: services/ferry
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: services/ferry/go.mod
           cache-dependency-path: services/ferry/go.sum
