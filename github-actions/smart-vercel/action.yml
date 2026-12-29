@@ -307,9 +307,10 @@ runs:
         message: ${{ steps.deploy_vercel.outputs.PREVIEW_OUTPUT }}
 
     - name: Slack Notification
-      uses: rtCamp/action-slack-notify@33ca3be66c6f378fe1610fd1d5258632dbed5e58
+      uses: docker://ghcr.io/rtcamp/action-slack-notify@sha256:17fac87b8ea4ffec1f90b8557f88e8fd69ec8568f690f4ea24d5a408eeee419a # v2.4.0
       if: ${{ (inputs.enable_notify_slack == 'true') && (inputs.slack_channel != 'none') && (inputs.slack_webhook != 'none') }}
       env:
+        GITHUB_RUN: ${{ github.event.repository.html_url }}/actions/runs/${{ github.run_id }}
         SLACK_CHANNEL: ${{ inputs.slack_channel }}
         SLACK_COLOR: ${{ job.status }}
         SLACK_ICON: https://avatars.githubusercontent.com/u/14985020?s=48&v=4
