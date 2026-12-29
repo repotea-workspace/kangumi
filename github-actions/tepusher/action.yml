@@ -112,7 +112,7 @@ runs:
 
     - name: Render template
       id: render_template
-      uses: chuhlomin/render-template@a473db625a96c98e519d188812dc22bcaf54ffba
+      uses: chuhlomin/render-template@v1
       with:
         template: ${{ steps.prepare_template.outputs.TEMPLATE }}
         vars_path: _____tepusher_____/vars.yml

@@ -118,7 +118,7 @@ jobs:
   mirror:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Mirror images to ACR
         uses: ./github-actions/mirror-to-acr

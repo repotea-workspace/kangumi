@@ -53,7 +53,7 @@ runs:
       shell: bash
       run: echo "branch=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}" >> $GITHUB_OUTPUT
       id: extract_branch
-    - uses: kielabokkie/ssh-key-and-known-hosts-action@ff80dac93ba2346f20dbc7f331286c400f0109f7
+    - uses: kielabokkie/ssh-key-and-known-hosts-action@v1
       with:
         ssh-private-key: ${{ inputs.ssh_key }}
         ssh-host: github.com
@@ -187,7 +187,7 @@ runs:
         python3 "$GITHUB_ACTION_PATH/forward.py" finish --execution-sha "$(git rev-parse HEAD)"
     - name: Publish source-owned dispatch receipt
       if: inputs.status_policy == '' && inputs.checks == ''
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      uses: actions/upload-artifact@v7
       with:
         name: dyn-dispatch-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ steps.forward.outputs.receipt }}

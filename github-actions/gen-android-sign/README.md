@@ -45,7 +45,7 @@ The path of sign key file
 
 ```yaml
 steps:
-  - uses: actions/checkout@v6
+  - uses: actions/checkout@v7
     with:
       repository: repotea-workspace/kangumi
       path: .github/actions

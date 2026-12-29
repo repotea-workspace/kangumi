@@ -121,7 +121,7 @@ terraform apply -auto-approve -var "RUNNER_ENABLED=false"
 
 ```yaml
 - name: Persist Terraform state for cleanup
-  uses: actions/upload-artifact@v4
+  uses: actions/upload-artifact@v7
   with:
     name: ${{ env.TF_STATE_ARTIFACT }}
     path: |
