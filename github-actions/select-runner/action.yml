@@ -1,0 +1,59 @@
+name: 'Select Runner'
+description: 'Prefer self-hosted organization runners when online and fall back to GitHub-hosted runners otherwise.'
+inputs:
+  org:
+    description: 'GitHub organization owning the self-hosted runners (defaults to current repository owner).'
+    required: false
+    default: ${{ github.repository_owner }}
+  token:
+    description: 'GitHub token with Organization self-hosted runners read permission. If omitted, falls back gracefully.'
+    required: false
+    default: ''
+  prefer:
+    description: 'Preferred self-hosted runner labels as a JSON array or comma-separated list.'
+    required: false
+    default: '["self-hosted","macOS","ARM64","fern"]'
+  fallback:
+    description: 'Fallback runner label (string or JSON array) used when no matching self-hosted runner is available.'
+    required: false
+    default: 'macos-latest'
+  mode:
+    description: 'Availability check mode: "online" (any matching online runner) or "idle" (online and not busy).'
+    required: false
+    default: 'online'
+  api_url:
+    description: 'GitHub REST API base URL.'
+    required: false
+    default: ${{ github.api_url }}
+outputs:
+  runs-on:
+    description: 'JSON-encoded runs-on value (use with fromJson(...)).'
+    value: ${{ steps.select.outputs.runs-on }}
+  use-self-hosted:
+    description: '"true" when self-hosted runner was selected, "false" when falling back.'
+    value: ${{ steps.select.outputs.use-self-hosted }}
+  self-hosted-runs-on:
+    description: 'JSON-encoded preferred self-hosted runner labels array.'
+    value: ${{ steps.select.outputs.self-hosted-runs-on }}
+  selected:
+    description: '"self-hosted" or "fallback".'
+    value: ${{ steps.select.outputs.selected }}
+  online-count:
+    description: 'Number of matching online self-hosted runners.'
+    value: ${{ steps.select.outputs.online-count }}
+  idle-count:
+    description: 'Number of matching online and idle self-hosted runners.'
+    value: ${{ steps.select.outputs.idle-count }}
+runs:
+  using: 'composite'
+  steps:
+    - id: select
+      shell: bash
+      env:
+        SELECT_RUNNER_ORG: ${{ inputs.org }}
+        SELECT_RUNNER_TOKEN: ${{ inputs.token }}
+        SELECT_RUNNER_PREFER: ${{ inputs.prefer }}
+        SELECT_RUNNER_FALLBACK: ${{ inputs.fallback }}
+        SELECT_RUNNER_MODE: ${{ inputs.mode }}
+        SELECT_RUNNER_API_URL: ${{ inputs.api_url }}
+      run: python3 "${GITHUB_ACTION_PATH}/main.py"

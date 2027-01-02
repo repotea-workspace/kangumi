@@ -35,6 +35,22 @@ inputs:
     description: Forwarded metadata format. Keep legacy until every consumer supports source-yml.
     required: false
     default: legacy
+  macos_runner_routing:
+    description: Automatically route macos-* jobs to online self-hosted runners with hosted fallback.
+    required: false
+    default: 'true'
+  macos_self_hosted_labels:
+    description: Preferred self-hosted runner labels JSON array for macos-* jobs.
+    required: false
+    default: '["self-hosted","macOS","ARM64","fern"]'
+  macos_runner_mode:
+    description: Self-hosted runner availability mode ("online" or "idle").
+    required: false
+    default: 'online'
+  macos_runner_probe_secret:
+    description: Secret name in the execution repository used to probe organization runners.
+    required: false
+    default: 'RUNNER_PROBE_TOKEN'
 runs:
   using: "composite"
   steps:
@@ -70,6 +86,10 @@ runs:
         STATUS_POLICY: ${{ inputs.status_policy }}
         SOURCE_STATUS_TOKEN: ${{ inputs.status_token }}
         METADATA_FORMAT: ${{ inputs['metadata-format'] }}
+        MACOS_RUNNER_ROUTING: ${{ inputs.macos_runner_routing }}
+        MACOS_SELF_HOSTED_LABELS: ${{ inputs.macos_self_hosted_labels }}
+        MACOS_RUNNER_MODE: ${{ inputs.macos_runner_mode }}
+        MACOS_RUNNER_PROBE_SECRET: ${{ inputs.macos_runner_probe_secret }}
       run: |
         set -euo pipefail
 
